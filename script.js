@@ -54,6 +54,11 @@ import {
     update,
     get,
     set,
+    runTransaction,
+    query,
+    orderByKey,
+    startAfter,
+    onChildAdded,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-database.js";
 
 // ------------------------------------------------------------
@@ -107,8 +112,15 @@ function clearChartHistory(stationId = null) {
     });
 
     if (stationId) {
+        // "Xóa lịch sử đo" đã bỏ hết điểm cũ (kể cả khỏi dự đoán) -> mốc
+        // "Làm lại dự đoán" không còn tác dụng, bỏ luôn dòng ghi chú.
+        state.stations[stationId].predictionResetAt = null;
+        renderPredictionReset(stationId);
         stationCharts[stationId].resetZoom();
         renderChartForStation(stationId);
+        // Dự đoán dùng chung dữ liệu với biểu đồ -> xóa biểu đồ thì dự đoán
+        // cũng phải tính lại (về trạng thái chờ dữ liệu nếu chưa đủ điểm mới).
+        renderPredictionForStation(stationId);
     } else {
         homeChart.resetZoom();
         renderHomeChart();
@@ -172,13 +184,8 @@ const MIN_HARDWARE_THRESHOLD = 0.05; // ngưỡng khoảng cách tối thiểu h
 const DEFAULT_INITIAL_LEVEL = 0.5;
 const DEFAULT_ALERT_LEVELS = { level1: 0.5, level2: 0.8, level3: 1.0 };
 const DEFAULT_DISTANCES = { "1-2": 5.0, "2-3": 7.0 }; // km - chỉnh được trên giao diện, không hard-code cố định
-// GHI CHÚ (đã bỏ ngưỡng cố định người dùng nhập): trước đây có
-// DEFAULT_RISE_THRESHOLD (m) để người dùng tự chọn "mức dâng cần đạt"
-// trước khi tính tốc độ truyền lũ. Theo yêu cầu mới, KHÔNG còn ngưỡng cố
-// định nào cả - xem findRiseCrossingTime() bên dưới: mỗi khi trạm nguồn
-// đạt một mức dâng CAO NHẤT MỚI (so với mọi điểm đo trước đó của chính
-// nó), hệ thống tự lấy đúng giá trị đó làm mức cần so sánh với trạm đích,
-// không cần người dùng nhập tay nữa.
+// GHI CHÚ: tốc độ truyền lũ tính theo thời điểm đỉnh lũ của hai trạm (tương tự
+// tài liệu [10]) - xem mục "ƯỚC TÍNH TỐC ĐỘ TRUYỀN LŨ GIỮA CÁC TRẠM" bên dưới.
 
 const RANGE_MS = {
     "6h": 6 * 3600 * 1000,
@@ -203,6 +210,10 @@ const HORIZON_LABEL = { 30: "30 phút", 60: "60 phút", 180: "3 giờ" };
 // nhỏ khiến độ dốc bị khuếch đại thành số vô lý (ví dụ +200m/30 phút).
 const MIN_PREDICTION_SPAN_MINUTES = 2;
 
+// Số giá trị h gần nhất dùng cho hồi quy tuyến tính dự đoán xu hướng
+// (đúng như mô tả trong bài báo: "tối đa 6 giá trị h gần nhất").
+const PREDICTION_POINTS = 6;
+
 const SEVERITY_COLOR = {
     normal: "#00a651",
     warning: "#f5a623",
@@ -225,7 +236,12 @@ const SEVERITY_DESC = {
     danger: "Mực nước đã dâng qua Cảnh báo mức 2. Cần chuẩn bị phương án ứng phó.",
     critical: "Mực nước đã dâng qua Cảnh báo mức 3 (SOS). ESP32 đã/sẽ gửi SMS và gọi điện cảnh báo.",
     unknown: "Chưa có đủ dữ liệu để đánh giá tình trạng.",
-    outOfRange: "Cảm biến ngoài tầm đo. Mực nước hiện tại được xem là bình thường.",
+    // (MỚI) Ba trường hợp ngoài tầm đo, xác định theo xu hướng (xem classifyOutOfRange)
+    outOfRangeNear:
+        "Mực nước đang dâng và đã vào vùng mù của cảm biến (vượt giới hạn đo gần 0,25 m). Trạm được xem là vượt Cảnh báo mức 3 (SOS) - nguy cấp.",
+    outOfRangeFar: "Mực nước đang rút và đã ra ngoài giới hạn đo xa 6,00 m của cảm biến. Mực nước được xem là an toàn.",
+    outOfRangeUnknown:
+        "Cảm biến ngoài tầm đo, chưa xác định được xu hướng từ các lần đo trước. Trạng thái được giữ theo lần đo hợp lệ gần nhất.",
     notConnected: "Trạm chưa được kết nối - chưa có thiết bị ESP32 thật gửi dữ liệu.",
 };
 
@@ -283,6 +299,10 @@ function createStationState(stationId) {
         // Stations/<id>/Configuration/MeasureIntervalMin (xem onValue bên dưới).
         // Chưa đặt trên Firebase => dùng mặc định (trùng mặc định của ESP32).
         measureIntervalMin: DEFAULT_MEASURE_INTERVAL_MIN,
+        // (MỚI) Nút "Làm lại dự đoán": mốc thời gian (ms) lúc bấm. Phần dự đoán
+        // chỉ dùng các điểm đo SAU mốc này; biểu đồ vẫn hiển thị đủ điểm cũ.
+        // Chỉ lưu trên trình duyệt đang mở (F5 là mất), không ghi lên Firebase.
+        predictionResetAt: null,
     };
 }
 
@@ -291,11 +311,15 @@ const state = {
     activeRange: "6h", // dùng chung cho biểu đồ trang chủ + từng trạm (đơn giản hoá, đồng bộ mốc thời gian)
     firebaseConnected: false,
     activeFlowPair: "1-2",
-    // Kết quả tốc độ truyền lũ GẦN NHẤT đã tính được cho từng cặp trạm.
-    // Được giữ nguyên (và hiển thị) cho tới khi có kết quả MỚI thay thế.
-    // Đồng bộ với Firebase: WebSettings/FlowSpeedResults/<pairKey> để không mất khi F5.
-    // Mỗi phần tử: { fromTime, toTime, targetRise, refDistance, computedAt } | null
-    flowResults: { "1-2": null, "2-3": null, "1-3": null },
+    // (MỚI) Mọi kết quả tốc độ truyền lũ đã tính, theo cặp trạm, khoá = thời
+    // điểm đỉnh lũ trạm nguồn. Đồng bộ với Firebase: WebSettings/FlowSpeedPeakLog/<pairKey>/<key>.
+    // Mỗi phần tử: { key, fromTime, toTime, travelMs, fromDistance, toDistance, recordedAt, deleted }
+    // Ô "nhanh nhất" = kết quả có travelMs nhỏ nhất trong các kết quả chưa xóa.
+    flowLog: { "1-2": {}, "2-3": {}, "1-3": {} },
+    flowLogLoaded: false, // đã đọc xong FlowSpeedPeakLog từ Firebase chưa (chưa xong thì không ghi)
+    flowLogPending: {}, // kết quả đang ghi (tránh ghi lặp)
+    // Kết quả khi người dùng BẤM NÚT "Tính tốc độ truyền lũ" - chỉ giữ trong phiên.
+    flowManualResults: { "1-2": null, "2-3": null, "1-3": null },
     distances: { ...DEFAULT_DISTANCES },
     distancesInitialized: false,
     chartHistoryClearThrough: { home: {}, stations: {} },
@@ -320,13 +344,67 @@ function stationRefs(stationId) {
 }
 
 const distancesRef = ref(database, "WebSettings/StationDistances");
-const flowResultsRef = ref(database, "WebSettings/FlowSpeedResults");
+const flowLogRef = ref(database, "WebSettings/FlowSpeedPeakLog");
 
 // ------------------------------------------------------------
 // HÀM TIỆN ÍCH
 // ------------------------------------------------------------
 function isOutOfRange(distance) {
     return !Number.isFinite(distance) || distance < 0;
+}
+
+// ------------------------------------------------------------
+// (MỚI) XỬ LÝ KẾT QUẢ -1 (NGOÀI TẦM ĐO) THEO XU HƯỚNG MỰC NƯỚC
+// Cùng quy tắc với firmware ESP32 (classifyOutOfRange trong DoAnTN_Tram01.ino -
+// từ bản firmware có mục E: ESP32 gửi SMS + gọi điện khi phân loại là "near"):
+//   - Lấy tối đa 3 lần đo HỢP LỆ gần nhất trước khi trạm báo -1.
+//   - "near": khoảng cách giảm ít nhất 2 cm (nước đang dâng) và lần đo hợp lệ
+//     cuối đã ở gần giới hạn đo gần (<= max(0,25 + 0,15 m; ngưỡng mức 3 quy
+//     ra khoảng cách d3)) -> nước đã dâng vào vùng mù -> NGUY CẤP (mức 3).
+//   - "far": khoảng cách tăng ít nhất 2 cm (nước đang rút) và lần đo hợp lệ
+//     cuối >= 6,00 - 0,50 m -> nước rút ra ngoài giới hạn đo xa ->
+//     "Ngoài tầm đo", trạng thái an toàn (Bình thường).
+//   - "unknown": không đủ dữ liệu hoặc không rõ xu hướng -> giữ trạng thái
+//     của lần đo hợp lệ gần nhất.
+// s.history chỉ chứa các lần đo HỢP LỆ (-1 không được đưa vào), nên khi trạm
+// báo -1 liên tiếp nhiều chu kỳ, kết quả phân loại được giữ nguyên tới khi
+// có lại một lần đo hợp lệ.
+const SENSOR_MIN_RANGE_M = 0.25; // giới hạn đo gần (vùng mù) của AJ-SR04M
+const SENSOR_MAX_RANGE_M = 6.0; // giới hạn đo xa
+const NEAR_LIMIT_MARGIN_M = 0.15;
+const FAR_LIMIT_MARGIN_M = 0.5;
+const TREND_MIN_CHANGE_M = 0.02;
+const OOR_TREND_POINTS = 3;
+const OUT_OF_RANGE_TEXT = "Ngoài tầm đo";
+const OUT_OF_RANGE_NOTE = {
+    near: "Mặt nước cách cảm biến dưới 0,25 m (vùng mù)",
+    far: "Mặt nước cách cảm biến trên 6,00 m",
+    unknown: "Chưa xác định được xu hướng",
+};
+const OUT_OF_RANGE_SHORT = { near: " (vùng mù)", far: " (> 6 m)", unknown: "" };
+const OUT_OF_RANGE_DESC_KEY = { near: "outOfRangeNear", far: "outOfRangeFar", unknown: "outOfRangeUnknown" };
+
+function lastValidPoints(s, n) {
+    return s.history.filter((p) => Number.isFinite(p.distance) && p.distance >= 0).slice(-n);
+}
+
+function classifyOutOfRange(s) {
+    const pts = lastValidPoints(s, OOR_TREND_POINTS);
+    if (pts.length < 2) return "unknown";
+    const oldest = pts[0].distance;
+    const newest = pts[pts.length - 1].distance;
+    const change = oldest - newest; // > 0: khoảng cách giảm = nước dâng
+    const d3 = s.initialLevel - s.alertLevels.level3;
+    const nearLimit = Math.max(SENSOR_MIN_RANGE_M + NEAR_LIMIT_MARGIN_M, Number.isFinite(d3) ? d3 : 0);
+    if (change >= TREND_MIN_CHANGE_M && newest <= nearLimit) return "near";
+    if (-change >= TREND_MIN_CHANGE_M && newest >= SENSOR_MAX_RANGE_M - FAR_LIMIT_MARGIN_M) return "far";
+    return "unknown";
+}
+
+function lastValidSeverity(s) {
+    const pts = lastValidPoints(s, 1);
+    if (pts.length === 0) return "unknown";
+    return computeSeverity(computeRise(pts[0].distance, s.initialLevel), s.alertLevels);
 }
 
 // rise = "mực nước đã dâng" so với mốc tham chiếu (m). Vì cảm biến đo
@@ -363,6 +441,26 @@ function parseVNDateTimeToDate(raw) {
     const mi = Number(m[5]);
     const s = Number(m[6]);
     return new Date(y, mo - 1, d, h, mi, s);
+}
+
+// (MỚI) XÁC ĐỊNH THỜI ĐIỂM ĐO CỦA MỘT BẢN GHI
+// ESP32 là bộ đếm thời gian chính: mỗi lần đo chỉ lưu uptime, giờ thực được
+// gắn lúc gửi. Thứ tự ưu tiên:
+//   1) timestampRaw ("YYYY-MM-DD HH:MM:SS") - giờ do ESP32 tự tính (đã có
+//      giờ NTP/modem, kể cả cho các điểm đo TRƯỚC khi có giờ).
+//   2) Nếu ESP32 vẫn chưa có giờ thực (timestampRaw = "N/A"): suy ra từ giờ
+//      MÁY CHỦ Firebase lúc nhận (serverTs, ms) trừ đi thời gian từ lúc đo
+//      đến lúc gửi (ageSec, giây). Làm tròn về giây cho khớp định dạng (1).
+// Không đủ dữ liệu -> null (bản ghi bị bỏ qua như trước, không tự bịa mốc).
+const MIN_VALID_SERVER_TS = Date.UTC(2024, 0, 1); // chặn giá trị rác (0, null...)
+function measurementTimeFromRecord(timestampRaw, serverTs, ageSec) {
+    const t = parseVNDateTimeToDate(timestampRaw);
+    if (t) return t;
+    if (serverTs === null || serverTs === undefined || ageSec === null || ageSec === undefined) return null;
+    const st = Number(serverTs);
+    const age = Number(ageSec);
+    if (!Number.isFinite(st) || st < MIN_VALID_SERVER_TS || !Number.isFinite(age) || age < 0) return null;
+    return new Date(Math.round((st - age * 1000) / 1000) * 1000);
 }
 
 // QUAN TRỌNG (sửa lỗi "biểu đồ trang chủ hiện sai/trục thời gian kéo dài
@@ -417,7 +515,13 @@ function isStationConnected(stationId) {
 function stationSeverity(s, stationId) {
     if (!isStationConnected(stationId)) return "unknown";
     if (s.distance === null) return "unknown";
-    if (s.outOfRange) return "normal";
+    if (s.outOfRange) {
+        // (MỚI) Trước đây mọi kết quả -1 đều được xem là "Bình thường".
+        const kind = classifyOutOfRange(s);
+        if (kind === "near") return "critical"; // dâng vào vùng mù -> mức 3
+        if (kind === "far") return "normal"; // rút ra ngoài 6 m -> an toàn
+        return lastValidSeverity(s);
+    }
     return computeSeverity(computeRise(s.distance, s.initialLevel), s.alertLevels);
 }
 
@@ -454,20 +558,64 @@ let homeChart = null;
 const chartZoomPlugin = window.zoomPlugin || window.ChartZoom || window["chartjs-plugin-zoom"];
 if (chartZoomPlugin) Chart.register(chartZoomPlugin);
 
-const chartZoomOptions = {
-    zoom: {
-        wheel: {
-            enabled: true,
-            speed: 0.1,
+// (MỚI) Chữ trên biểu đồ lớn hơn mặc định (12 px) cho dễ đọc, cùng phông với trang.
+Chart.defaults.font.size = 15;
+Chart.defaults.font.family = '"Segoe UI", Arial, Helvetica, sans-serif';
+
+// Cấu hình zoom/pan (chartjs-plugin-zoom). Mỗi biểu đồ nhận MỘT BẢN RIÊNG
+// (không dùng chung 1 object) vì chế độ "Chọn vùng" được bật/tắt riêng cho
+// từng biểu đồ (xem setChartSelectZoom).
+//  - Con lăn chuột + chụm 2 ngón (cảm ứng): phóng to/thu nhỏ - LUÔN bật.
+//  - Kéo chuột: mặc định là DI CHUYỂN (pan) như trước; khi bật "Chọn vùng"
+//    thì kéo chuột là VẼ KHUNG CHỌN để phóng to vùng đó (drag zoom), lúc này
+//    giữ Shift + kéo để di chuyển.
+function createChartZoomOptions() {
+    return {
+        zoom: {
+            wheel: {
+                enabled: true,
+                speed: 0.1,
+            },
+            pinch: {
+                enabled: true,
+            },
+            drag: {
+                enabled: false, // bật bằng nút "🔍 Chọn vùng"
+                backgroundColor: "rgba(33, 150, 243, 0.15)",
+                borderColor: "#2196f3",
+                borderWidth: 1,
+                threshold: 10, // kéo dưới 10 px coi như bấm nhầm, không phóng to
+            },
+            mode: "xy",
         },
-        mode: "xy",
-    },
-    pan: {
-        enabled: true,
-        mode: "xy",
-        threshold: 4,
-    },
-};
+        pan: {
+            enabled: true, // luôn true; chế độ chọn vùng chỉ đổi phím bổ trợ (modifierKey)
+            mode: "xy",
+            threshold: 4,
+            modifierKey: null,
+        },
+    };
+}
+
+// Bật/tắt chế độ "Chọn vùng để phóng to" cho 1 biểu đồ.
+// Plugin đọc lại cấu hình ở mỗi lần chart.update() nên chỉ cần đổi option rồi update.
+function setChartSelectZoom(chart, enabled, toggleBtn, canvasWrapper) {
+    const zoomOpts = chart.options.plugins.zoom;
+    zoomOpts.zoom.drag.enabled = enabled;
+    // Đang chọn vùng: kéo thường = vẽ khung; muốn di chuyển phải giữ Shift.
+    zoomOpts.pan.modifierKey = enabled ? "shift" : null;
+    chart.update("none");
+
+    toggleBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
+    canvasWrapper.classList.toggle("is-select-zoom", enabled);
+}
+
+function bindSelectZoomToggle(getChart, toggleBtn, canvasWrapper) {
+    toggleBtn.addEventListener("click", () => {
+        const enabled = toggleBtn.getAttribute("aria-pressed") !== "true";
+        setChartSelectZoom(getChart(), enabled, toggleBtn, canvasWrapper);
+    });
+}
 
 function buildStationView(stationId) {
     const fragment = stationViewTemplate.content.cloneNode(true);
@@ -494,6 +642,7 @@ function buildStationView(stationId) {
         waterLevelDelta: root.querySelector('[data-field="waterLevelDelta"]'),
         waterLevelDeltaIcon: root.querySelector('[data-field="waterLevelDeltaIcon"]'),
         waterLevelDeltaValue: root.querySelector('[data-field="waterLevelDeltaValue"]'),
+        waterLevelNote: root.querySelector('[data-field="waterLevelNote"]'),
         initialLevelInput: root.querySelector('[data-field="initialLevelInput"]'),
         initialLevelSetBtn: root.querySelector('[data-field="initialLevelSetBtn"]'),
         cardSystemStatus: root.querySelector('[data-field="cardSystemStatus"]'),
@@ -508,6 +657,10 @@ function buildStationView(stationId) {
         predictionTime: root.querySelector('[data-field="predictionTime"]'),
         chartRangeTabs: root.querySelector('[data-field="chartRangeTabs"]'),
         zoomResetBtn: root.querySelector('[data-field="zoomResetBtn"]'),
+        zoomModeBtn: root.querySelector('[data-field="zoomModeBtn"]'),
+        predictionResetBtn: root.querySelector('[data-field="predictionResetBtn"]'),
+        predictionResetStatus: root.querySelector('[data-field="predictionResetStatus"]'),
+        chartCanvasWrapper: root.querySelector('[data-field="chartCanvasWrapper"]'),
         clearHistoryBtn: root.querySelector('[data-field="clearHistoryBtn"]'),
         chartEmptyNote: root.querySelector('[data-field="chartEmptyNote"]'),
         waterChartCanvas: root.querySelector('[data-field="waterChart"]'),
@@ -568,13 +721,18 @@ function buildStationView(stationId) {
                 },
                 y: {
                     title: { display: true, text: "Mức nước dâng (m)" },
+                    ticks: {
+                        precision: 2,
+                        callback: (value) => formatChartValue(value),
+                    },
                 },
             },
             plugins: {
-                zoom: chartZoomOptions,
+                zoom: createChartZoomOptions(),
                 tooltip: {
                     callbacks: {
                         title: (items) => (items[0] ? new Date(items[0].parsed.x).toLocaleString("vi-VN") : ""),
+                        label: (context) => `${context.dataset.label}: ${formatChartValue(context.parsed.y)}`,
                     },
                 },
             },
@@ -587,12 +745,13 @@ function buildStationView(stationId) {
     });
 
     els.zoomResetBtn.addEventListener("click", () => stationCharts[stationId].resetZoom());
+    bindSelectZoomToggle(() => stationCharts[stationId], els.zoomModeBtn, els.chartCanvasWrapper);
     els.clearHistoryBtn.addEventListener("click", () => clearChartHistory(stationId));
 
     els.predictionRange.addEventListener("change", () => renderPredictionForStation(stationId));
 
     els.initialLevelSetBtn.addEventListener("click", () => {
-        const val = parseFloat(els.initialLevelInput.value);
+        const val = parseVNNumber(els.initialLevelInput.value);
         if (!Number.isFinite(val) || val < 0) {
             els.initialLevelInput.setCustomValidity("Vui lòng nhập một số hợp lệ, không âm.");
             els.initialLevelInput.reportValidity();
@@ -619,9 +778,9 @@ function buildStationView(stationId) {
     });
 
     function handleSetAlertLevels(triggerBtn) {
-        const v1 = parseFloat(els.alertLevel1Input.value);
-        const v2 = parseFloat(els.alertLevel2Input.value);
-        const v3 = parseFloat(els.alertLevel3Input.value);
+        const v1 = parseVNNumber(els.alertLevel1Input.value);
+        const v2 = parseVNNumber(els.alertLevel2Input.value);
+        const v3 = parseVNNumber(els.alertLevel3Input.value);
         const values = [v1, v2, v3];
         const inputs = [els.alertLevel1Input, els.alertLevel2Input, els.alertLevel3Input];
 
@@ -687,6 +846,24 @@ function buildStationView(stationId) {
                 renderHomeIfActive();
             })
             .catch((error) => console.error(`Lỗi khi lưu chu kỳ đo (${stationId}):`, error));
+    });
+
+    // ------------------------------------------------------------
+    // (MỚI) LÀM LẠI DỰ ĐOÁN: bỏ toàn bộ điểm đo hiện có khỏi phần dự đoán xu
+    // hướng (kể cả điểm mới nhất); dự đoán tính lại từ lần đo kế tiếp của
+    // ESP32. Biểu đồ KHÔNG đổi, ESP32 KHÔNG được yêu cầu đo lại, Firebase KHÔNG
+    // bị ghi. Mốc chỉ lưu trên trình duyệt đang mở (giống "Xóa lịch sử đo").
+    // ------------------------------------------------------------
+    els.predictionResetBtn.addEventListener("click", () => {
+        const s = state.stations[stationId];
+        const latestTimestamp = s.history.reduce(
+            (latest, point) => Math.max(latest, point.t.getTime()),
+            serverNow()
+        );
+        s.predictionResetAt =
+            s.predictionResetAt == null ? latestTimestamp : Math.max(s.predictionResetAt, latestTimestamp);
+        renderPredictionReset(stationId);
+        renderPredictionForStation(stationId);
     });
 
     els.exportCsvBtn.addEventListener("click", () => exportStationHistoryCsv(stationId));
@@ -1017,6 +1194,8 @@ const homeChartCanvas = document.getElementById("homeWaterChart");
 const homeChartEmptyNote = document.getElementById("homeChartEmptyNote");
 const homeChartRangeTabs = document.querySelectorAll("#homeChartRangeTabs .range-tab");
 const homeChartZoomResetBtn = document.getElementById("homeChartZoomResetBtn");
+const homeChartZoomModeBtn = document.getElementById("homeChartZoomModeBtn");
+const homeChartCanvasWrapper = document.getElementById("homeChartCanvasWrapper");
 const homeChartClearHistoryBtn = document.getElementById("homeChartClearHistoryBtn");
 
 homeChart = new Chart(homeChartCanvas, {
@@ -1054,13 +1233,18 @@ homeChart = new Chart(homeChartCanvas, {
             },
             y: {
                 title: { display: true, text: "Mức nước dâng (m)" },
+                ticks: {
+                    precision: 2,
+                    callback: (value) => formatChartValue(value),
+                },
             },
         },
         plugins: {
-            zoom: chartZoomOptions,
+            zoom: createChartZoomOptions(),
             tooltip: {
                 callbacks: {
                     title: (items) => (items[0] ? new Date(items[0].parsed.x).toLocaleString("vi-VN") : ""),
+                    label: (context) => `${context.dataset.label}: ${formatChartValue(context.parsed.y)}`,
                 },
             },
         },
@@ -1068,6 +1252,7 @@ homeChart = new Chart(homeChartCanvas, {
 });
 
 homeChartZoomResetBtn.addEventListener("click", () => homeChart.resetZoom());
+bindSelectZoomToggle(() => homeChart, homeChartZoomModeBtn, homeChartCanvasWrapper);
 homeChartClearHistoryBtn.addEventListener("click", () => clearChartHistory());
 
 homeChartRangeTabs.forEach((btn) => {
@@ -1133,6 +1318,25 @@ function formatChartLabel(date, rangeKey) {
     return `${hh}:${mm}:${ss}`;
 }
 
+function roundChartValue(value) {
+    if (!Number.isFinite(value)) return value;
+    const rounded = Number(value.toFixed(2));
+    return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function formatChartValue(value) {
+    return formatVN(roundChartValue(Number(value)), 2);
+}
+
+function formatVN(value, digits = 2) {
+    return Number(value).toFixed(digits).replace(".", ",");
+}
+
+function parseVNNumber(value) {
+    const normalized = String(value).trim().replace(",", ".");
+    return normalized === "" ? NaN : Number(normalized);
+}
+
 function toChartPoints(points, gapMs = MIN_CHART_GAP_MS) {
     const sorted = [...points].sort((a, b) => a.t.getTime() - b.t.getTime());
     const chartPoints = [];
@@ -1145,23 +1349,24 @@ function toChartPoints(points, gapMs = MIN_CHART_GAP_MS) {
                 chartPoints.push({ x: previous.t.getTime() + gap / 2, y: null });
             }
         }
-        chartPoints.push({ x: point.t.getTime(), y: point.rise });
+        chartPoints.push({ x: point.t.getTime(), y: roundChartValue(point.rise) });
     });
 
     return chartPoints;
 }
 
-function renderChartForStation(stationId) {
-    if (state.currentViewId !== stationId) return;
-    const els = stationEls[stationId];
-    const s = state.stations[stationId];
+// Các điểm ĐANG HIỂN THỊ trên biểu đồ của trạm: đã bỏ phần "Xóa lịch sử đo"
+// và chỉ giữ điểm nằm trong khoảng thời gian đang chọn. Dùng chung cho
+// biểu đồ (renderChartForStation) và dự đoán xu hướng
+// (renderPredictionForStation) để hai phần luôn dựa trên cùng một dữ liệu.
+function getVisibleChartPoints(stationId) {
     const rangeMs = RANGE_MS[state.activeRange] ?? RANGE_MS["6h"];
     const now = Date.now();
     // "age >= 0" chặn luôn phòng hờ mọi điểm có mốc thời gian ở TƯƠNG LAI
     // lọt vào s.history (age âm nghĩa là t > now) - dù đã chặn từ gốc lúc
     // nạp dữ liệu (isPlausibleMeasurementTime), giữ thêm lớp chặn này ở đây
     // để không phụ thuộc hoàn toàn vào 1 chỗ kiểm tra duy nhất.
-    const points = getChartHistory(stationId, "stations").filter((p) => {
+    return getChartHistory(stationId, "stations").filter((p) => {
         const age = now - p.t.getTime();
         // SỬA LỖI BIỂU ĐỒ TRỄ 1 NHỊP: trước đây là "age >= 0" - đồng hồ ESP32
         // chỉ cần nhanh hơn đồng hồ máy tính vài giây là điểm đo MỚI NHẤT bị
@@ -1172,6 +1377,13 @@ function renderChartForStation(stationId) {
         // (isPlausibleMeasurementTime) nên điểm nào đã vào lịch sử đều được vẽ.
         return age >= -FUTURE_TOLERANCE_MS && age <= rangeMs;
     });
+}
+
+function renderChartForStation(stationId) {
+    if (state.currentViewId !== stationId) return;
+    const els = stationEls[stationId];
+    const s = state.stations[stationId];
+    const points = getVisibleChartPoints(stationId);
 
     const chart = stationCharts[stationId];
     // Dùng {x, y} với x = mốc thời gian thực (mili-giây) thay vì mảng
@@ -1257,6 +1469,8 @@ function setActiveRange(key) {
         renderHomeChart();
     } else {
         renderChartForStation(state.currentViewId);
+        // Đổi khoảng thời gian -> dữ liệu trên biểu đồ đổi -> tính lại dự đoán
+        renderPredictionForStation(state.currentViewId);
     }
 }
 
@@ -1270,7 +1484,15 @@ function renderPredictionForStation(stationId) {
     const horizonMin = Number(els.predictionRange.value) || 30;
     const horizonLabel = HORIZON_LABEL[horizonMin] || `${horizonMin} phút`;
 
-    const recentPoints = s.history.slice(-6);
+    // Lấy tối đa 6 giá trị h gần nhất ĐANG HIỂN THỊ trên biểu đồ của trạm
+    // (getVisibleChartPoints): điểm đã bị "Xóa lịch sử đo" hoặc nằm ngoài
+    // khoảng thời gian đang chọn trên biểu đồ KHÔNG được dùng -> xóa biểu đồ
+    // thì dự đoán về trạng thái chờ và tính lại từ các điểm đo mới.
+    // (MỚI) Sau khi bấm "Làm lại dự đoán": chỉ dùng các điểm đo SAU mốc bấm.
+    const resetAt = s.predictionResetAt;
+    const recentPoints = getVisibleChartPoints(stationId)
+        .filter((p) => resetAt == null || p.t.getTime() > resetAt)
+        .slice(-PREDICTION_POINTS);
     const slope = isStationConnected(stationId) && !s.outOfRange ? linearSlopePerMinute(recentPoints) : null;
 
     els.predictionTrend.classList.remove("is-up", "is-down", "is-flat");
@@ -1279,9 +1501,11 @@ function renderPredictionForStation(stationId) {
         els.predictionTrend.classList.add("is-flat");
         els.predictionTrend.style.color = "";
         els.predictionTrendIcon.textContent = "--";
-        els.predictionTrendText.textContent = isStationConnected(stationId)
-            ? "Chưa đủ dữ liệu để dự đoán"
-            : "Chưa có dữ liệu để dự đoán";
+        els.predictionTrendText.textContent = !isStationConnected(stationId)
+            ? "Chưa có dữ liệu để dự đoán"
+            : s.outOfRange
+                ? OUT_OF_RANGE_TEXT
+                : "Chưa đủ dữ liệu để dự đoán";
         els.predictionDelta.textContent = "--";
         els.predictionTime.textContent = isStationConnected(stationId) ? horizonLabel : "--";
         return;
@@ -1295,7 +1519,7 @@ function renderPredictionForStation(stationId) {
     els.predictionTrendIcon.textContent = dir === "flat" ? "→" : dir === "up" ? "↑" : "↓";
     els.predictionTrendText.textContent =
         dir === "flat" ? "Mực nước dự kiến ổn định" : dir === "up" ? "Dự kiến mực nước dâng" : "Dự kiến mực nước rút";
-    els.predictionDelta.textContent = `${predictedRiseChange >= 0 ? "+" : ""}${predictedRiseChange.toFixed(2)} m`;
+    els.predictionDelta.textContent = `${predictedRiseChange >= 0 ? "+" : ""}${formatVN(predictedRiseChange)} m`;
     els.predictionTime.textContent = horizonLabel;
 }
 
@@ -1317,6 +1541,28 @@ function renderMeasureIntervalControls(stationId) {
     els.measureIntervalSetBtn.disabled = !connected;
 }
 
+// (MỚI) Nút "Làm lại dự đoán" + dòng ghi chú mốc bắt đầu tính dự đoán.
+function renderPredictionReset(stationId) {
+    const els = stationEls[stationId];
+    const s = state.stations[stationId];
+    const connected = isStationConnected(stationId);
+
+    els.predictionResetBtn.disabled = !connected;
+    els.predictionResetBtn.title = connected
+        ? "Bỏ các điểm đo hiện có khỏi phần dự đoán xu hướng; dự đoán tính lại từ lần đo kế tiếp. Biểu đồ không thay đổi."
+        : "Trạm chưa kết nối";
+
+    const status = els.predictionResetStatus;
+    if (!connected || s.predictionResetAt == null) {
+        status.hidden = true;
+        status.textContent = "";
+        return;
+    }
+    status.hidden = false;
+    status.textContent =
+        `Dự đoán chỉ dùng các lần đo sau ${formatClockDateTime(new Date(s.predictionResetAt))}.`;
+}
+
 function renderStation(stationId) {
     const els = stationEls[stationId];
     const s = state.stations[stationId];
@@ -1327,8 +1573,10 @@ function renderStation(stationId) {
         // Trạm chưa có ESP32 thật -> hiển thị "chưa kết nối" nhưng vẫn cho phép
         // xem lịch sử và chỉnh các thiết lập chỉ dùng trên web.
         els.waterLevel.textContent = "--";
+        els.waterLevel.classList.remove("is-text");
         els.waterLevelUnit.style.display = "none";
         els.waterLevelDelta.hidden = true;
+        els.waterLevelNote.hidden = true;
 
         setSeverityClasses(els.cardSystemStatus, "unknown");
         setSeverityClasses(els.systemStatusDot, "unknown");
@@ -1337,7 +1585,7 @@ function renderStation(stationId) {
         els.statusDescription.textContent = SEVERITY_DESC.notConnected;
 
         if (document.activeElement !== els.initialLevelInput) {
-            els.initialLevelInput.value = s.initialLevel.toFixed(2);
+            els.initialLevelInput.value = formatVN(s.initialLevel);
         }
         els.initialLevelInput.placeholder = "";
         els.initialLevelInput.disabled = false;
@@ -1346,7 +1594,7 @@ function renderStation(stationId) {
         [1, 2, 3].forEach((n) => {
             const input = els[`alertLevel${n}Input`];
             if (document.activeElement !== input) {
-                input.value = s.alertLevels[`level${n}`].toFixed(2);
+                input.value = formatVN(s.alertLevels[`level${n}`]);
             }
             input.placeholder = "";
             input.disabled = false;
@@ -1355,6 +1603,7 @@ function renderStation(stationId) {
 
         els.predictionRange.disabled = true;
         renderMeasureIntervalControls(stationId);
+        renderPredictionReset(stationId);
         els.chartRangeTabs.querySelectorAll(".range-tab").forEach((b) => (b.disabled = false));
 
         els.connectionStatus.textContent = "Chưa kết nối";
@@ -1367,21 +1616,31 @@ function renderStation(stationId) {
     }
 
     // --- Card 1: mực nước hiện tại ---
+    const oorKind = s.outOfRange ? classifyOutOfRange(s) : null;
+    els.waterLevelNote.hidden = true;
+    els.waterLevelNote.textContent = "";
     if (s.distance === null) {
         els.waterLevel.textContent = "Đang tải...";
+        els.waterLevel.classList.add("is-text");
         els.waterLevelUnit.style.display = "none";
         els.waterLevelDelta.hidden = true;
     } else if (s.outOfRange) {
-        els.waterLevel.textContent = "Ngoài tầm đo";
+        els.waterLevel.textContent = OUT_OF_RANGE_TEXT;
+        els.waterLevel.classList.add("is-text");
         els.waterLevelUnit.style.display = "none";
         els.waterLevelDelta.hidden = true;
+        // (MỚI) Ghi rõ đang ra ngoài giới hạn đo nào
+        els.waterLevelNote.textContent = OUT_OF_RANGE_NOTE[oorKind];
+        els.waterLevelNote.style.color = SEVERITY_COLOR[stationSeverity(s, stationId)] || "";
+        els.waterLevelNote.hidden = false;
     } else {
-        els.waterLevel.textContent = s.distance.toFixed(2);
+        els.waterLevel.classList.remove("is-text");
+        els.waterLevel.textContent = formatVN(s.distance);
         els.waterLevelUnit.style.display = "";
         els.waterLevelDelta.hidden = false;
 
         const rise = computeRise(s.distance, s.initialLevel);
-        els.waterLevelDeltaValue.textContent = `${rise >= 0 ? "+" : ""}${rise.toFixed(2)} m`;
+        els.waterLevelDeltaValue.textContent = `${rise >= 0 ? "+" : ""}${formatVN(rise)} m`;
         els.waterLevelDeltaIcon.textContent = Math.abs(rise) < 0.005 ? "→" : rise > 0 ? "↑" : "↓";
 
         const sev = computeSeverity(rise, s.alertLevels);
@@ -1394,11 +1653,13 @@ function renderStation(stationId) {
     setSeverityClasses(els.systemStatusDot, severity);
     setSeverityClasses(els.systemStatus, severity);
     els.systemStatus.textContent = SEVERITY_LABEL[severity];
-    els.statusDescription.textContent = s.outOfRange ? SEVERITY_DESC.outOfRange : SEVERITY_DESC[severity];
+    els.statusDescription.textContent = s.outOfRange
+        ? SEVERITY_DESC[OUT_OF_RANGE_DESC_KEY[oorKind]]
+        : SEVERITY_DESC[severity];
 
     // --- Card 2: mực nước tham chiếu ---
     if (document.activeElement !== els.initialLevelInput) {
-        els.initialLevelInput.value = s.initialLevel.toFixed(2);
+        els.initialLevelInput.value = formatVN(s.initialLevel);
     }
     els.initialLevelInput.disabled = false;
     els.initialLevelInput.placeholder = "";
@@ -1408,7 +1669,7 @@ function renderStation(stationId) {
     [1, 2, 3].forEach((n) => {
         const input = els[`alertLevel${n}Input`];
         if (document.activeElement !== input) {
-            input.value = s.alertLevels[`level${n}`].toFixed(2);
+            input.value = formatVN(s.alertLevels[`level${n}`]);
         }
         input.disabled = false;
         input.placeholder = "";
@@ -1417,6 +1678,7 @@ function renderStation(stationId) {
 
     els.predictionRange.disabled = false;
     renderMeasureIntervalControls(stationId);
+    renderPredictionReset(stationId);
     els.chartRangeTabs.querySelectorAll(".range-tab").forEach((b) => (b.disabled = false));
 
     // --- Tóm tắt trạm (mục C) ---
@@ -1487,10 +1749,10 @@ function renderHeaderStatus() {
 function renderHomeIfActive() {
     // Hàm này được gọi ở MỌI chỗ dữ liệu trạm thay đổi (nhận điểm đo mới,
     // nạp lịch sử, đổi mực tham chiếu/ngưỡng...), BẤT KỂ đang xem trang
-    // nào - nên đây là chỗ phù hợp để kiểm tra và GHI NHỚ kết quả tốc độ
-    // truyền lũ mới (xem updateFlowResults), không phụ thuộc việc người
+    // nào - nên đây là chỗ phù hợp để kiểm tra và GHI NHỚ tốc độ truyền lũ
+    // mới (xem updateFlowSpeedLog), không phụ thuộc việc người
     // dùng có đang mở Trang chủ đúng lúc kết quả xuất hiện hay không.
-    updateFlowResults();
+    updateFlowSpeedLog();
     if (state.currentViewId === "home") renderHome();
 }
 
@@ -1549,9 +1811,9 @@ function renderStationStatusTable() {
         const currentLevelText = !connected || s.distance === null
             ? "--"
             : s.outOfRange
-                ? "Ngoài tầm đo"
-                : `${s.distance.toFixed(2)} m`;
-        const riseText = rise === null ? "--" : `${rise >= 0 ? "+" : ""}${rise.toFixed(2)} m`;
+                ? OUT_OF_RANGE_TEXT + OUT_OF_RANGE_SHORT[classifyOutOfRange(s)]
+                : `${formatVN(s.distance)} m`;
+        const riseText = rise === null ? "--" : `${rise >= 0 ? "+" : ""}${formatVN(rise)} m`;
 
         const tr = document.createElement("tr");
         tr.innerHTML = `
@@ -1600,6 +1862,16 @@ function computeRecentAlerts(limit = 8) {
             }
             prevSeverity = sev;
         });
+
+        // (MỚI) Kết quả hiện tại là -1 do nước dâng vào vùng mù: lần đo này
+        // không có trong lịch sử (chỉ lưu lần đo hợp lệ) nên thêm riêng một
+        // sự kiện mức 3 tại thời điểm đo của nó.
+        if (s.outOfRange && classifyOutOfRange(s) === "near") {
+            const t = parseVNDateTimeToDate(s.lastUpdateRaw);
+            if (t && isPlausibleMeasurementTime(t)) {
+                events.push({ stationId: id, stationName: STATION_META[id].name, t, severity: "critical", rise: null, blindZone: true });
+            }
+        }
     });
 
     events.sort((a, b) => b.t.getTime() - a.t.getTime());
@@ -1648,80 +1920,141 @@ function renderRecentAlerts() {
                             evt.t.getMinutes()
                         ).padStart(2, "0")}:${String(evt.t.getSeconds()).padStart(2, "0")}`
                     )} · ${evt.stationName}</span>
-                    <span class="recent-alert-text">${ALERT_EVENT_TEXT[evt.severity]}</span>
-                    <span class="recent-alert-desc">Mức nước dâng tại thời điểm ghi nhận</span>
+                    <span class="recent-alert-text">${
+                        evt.blindZone ? "Mực nước dâng vào vùng mù cảm biến - cảnh báo mức 3 (SOS)" : ALERT_EVENT_TEXT[evt.severity]
+                    }</span>
+                    <span class="recent-alert-desc">${
+                        evt.blindZone ? "Kết quả đo ngoài tầm đo, xác định theo xu hướng dâng của các lần đo trước" : "Mức nước dâng tại thời điểm ghi nhận"
+                    }</span>
                 </div>
             </div>
-            <span class="recent-alert-value">${evt.rise >= 0 ? "+" : ""}${evt.rise.toFixed(2)} m</span>
+            <span class="recent-alert-value">${
+                evt.blindZone ? OUT_OF_RANGE_TEXT : `${evt.rise >= 0 ? "+" : ""}${formatVN(evt.rise)} m`
+            }</span>
         `;
         list.appendChild(li);
     });
 }
 
 // ------------------------------------------------------------
-// ƯỚC TÍNH TỐC ĐỘ TRUYỀN LŨ GIỮA CÁC TRẠM
+// ƯỚC TÍNH TỐC ĐỘ TRUYỀN LŨ GIỮA CÁC TRẠM - THEO ĐỈNH LŨ CỦA HAI TRẠM
 // ------------------------------------------------------------
-// GHI CHÚ (đã đổi lại hoàn toàn - không còn Min/Max/ngưỡng nào cả):
-// Các bản trước có dùng ngưỡng cố định do người dùng chọn, rồi sau đó
-// đổi sang "mức dâng CAO NHẤT của trạm nguồn" - nhưng cách dùng "cao
-// nhất" có vấn đề thực tế: sau khi qua đỉnh lũ và nước RÚT xuống, giá
-// trị cao nhất đó không đổi nữa (vì là max), nên hệ thống bị "kẹt" ở
-// đỉnh cũ, không phát hiện được các đợt lũ lên-xuống tiếp theo. Cách
-// làm ĐÚNG theo yêu cầu hiện tại, không dùng Min/Max/ngưỡng gì cả:
-//   1. Lấy giá trị dâng (rise) tại ĐIỂM ĐO MỚI NHẤT của trạm nguồn (from)
-//      - đây là "mức thay đổi" hiện đang được theo dõi, luôn cập nhật
-//      theo thời gian thực (kể cả khi nước đang rút, rise giảm dần thì
-//      mức đang theo dõi cũng giảm theo, không bị kẹt ở đỉnh cũ).
-//   2. Thời điểm trạm nguồn "có mức thay đổi đó" = thời điểm đo mới nhất
-//      (chính là điểm vừa lấy ở bước 1).
-//   3. Tìm trong lịch sử trạm ĐÍCH (to) điểm đo ĐẦU TIÊN SAU thời điểm đó
-//      có giá trị rise gần bằng (trong sai số cho phép RISE_MATCH_TOLERANCE_M)
-//      giá trị đã ghi nhận ở trạm nguồn - không cần trùng tuyệt đối vì
-//      cảm biến đo số thực liên tục, gần như không bao giờ trùng khớp
-//      100%.
-//   4. Ngay khi tìm được điểm khớp ở trạm đích, tính tốc độ = khoảng
-//      cách / thời gian chênh lệch giữa 2 thời điểm - không cần chờ gì
-//      thêm, không kiểm tra rise phải lớn hơn 1 mức tối thiểu nào.
-const RISE_MATCH_TOLERANCE_M = 0.03; // 3cm - sai số cho phép để coi 2 giá trị dâng là "khớp nhau"
+// Tốc độ:  v = L / Δt  (L: khoảng cách giữa hai trạm), tương tự tài liệu [10].
+// Δt = thời điểm ĐỈNH LŨ tại trạm sau - thời điểm ĐỈNH LŨ tại trạm nguồn.
+//   - Trạm nguồn: Trạm 1 cho cặp 1->2 và 1->3; Trạm 2 cho cặp 2->3.
+//   - Một điểm được CHỐT là đỉnh của một đợt lũ khi h đã dâng ít nhất
+//     PEAK_MIN_PROMINENCE_M trước đó và hạ ít nhất PEAK_MIN_PROMINENCE_M sau đó
+//     (tránh nhầm dao động nhỏ / nhiễu cảm biến ±1 cm thành đỉnh). Tính mọi
+//     đỉnh, kể cả khi h âm. Vì h = d_ref - d nên thời điểm đỉnh KHÔNG phụ thuộc
+//     d_ref -> không cần hai trạm có cùng mốc h, không so độ cao đỉnh.
+//   - Mỗi đỉnh trạm nguồn ghép với đỉnh ĐẦU TIÊN của trạm sau xảy ra SAU nó,
+//     trong vòng FLOW_MAX_TRAVEL_MS (6 giờ); mỗi đỉnh trạm sau chỉ dùng 1 lần.
+//     Nếu trạm nguồn có nhiều đỉnh trước một đỉnh trạm sau, đỉnh nguồn sớm nhất
+//     được ghép trước (giống cách chọn đỉnh đầu tiên trong [10]).
+//
+// LƯU KẾT QUẢ: mỗi đợt lũ (mỗi đỉnh trạm nguồn) cho tối đa 1 kết quả, lưu tại
+// WebSettings/FlowSpeedPeakLog/<cặp>/<t_đỉnh nguồn>. Ô "Tốc độ truyền lũ nhanh
+// nhất" hiển thị kết quả nhanh nhất (Δt ngắn nhất) trong số kết quả CHƯA bị xóa.
+// Nút "Xóa kết quả này" đánh dấu deleted = true (không xóa hẳn) để hệ thống
+// KHÔNG tự tính lại kết quả đó; ô tự chuyển sang kết quả nhanh nhất còn lại,
+// hết kết quả thì hiện "Chưa có dữ liệu".
+// Nút "Tính tốc độ truyền lũ": người dùng chủ động xem kết quả của đợt lũ gần
+// nhất tại thời điểm bấm (chỉ hiển thị trong phiên).
+const PEAK_MIN_PROMINENCE_M = 0.10; // h phải dâng/hạ ít nhất 10 cm quanh đỉnh mới chốt là đỉnh của một đợt lũ
+const FLOW_MAX_TRAVEL_MS = 6 * 3600 * 1000; // chỉ ghép với đỉnh trạm sau trong vòng 6 giờ sau đỉnh trạm nguồn
 
-// ĐIỀU KIỆN TÍNH LẠI TỐC ĐỘ TRUYỀN LŨ (chỉ kiểm soát THỜI ĐIỂM tính lại,
-// KHÔNG thay đổi công thức/cách tính):
-//   - Sau mỗi lần tính được kết quả, ghi nhớ mực nước (khoảng cách đo) của
-//     TRẠM NGUỒN tại thời điểm tính -> refDistance.
-//   - Chỉ cho phép tính kết quả MỚI khi mực nước hiện tại của trạm nguồn
-//     chênh lệch >= 10 cm so với refDistance.
-//   - Chênh lệch < 10 cm -> KHÔNG tính lại, GIỮ NGUYÊN tốc độ đã tính (không
-//     xoá, không đặt về 0).
-//   - Mỗi lần tính hợp lệ -> cập nhật refDistance = mực nước lúc tính.
-// So sánh trên khoảng cách đo thô (không phải mức dâng) để việc đổi "mực
-// nước tham chiếu" không làm mốc so sánh bị dịch theo. Vì mức dâng = mực
-// tham chiếu - khoảng cách, 10 cm khoảng cách = 10 cm mức dâng.
-const FLOW_RECALC_MIN_CHANGE_M = 0.10;
-
-// Chênh lệch tính theo mm (làm tròn) để tránh sai số dấu phẩy động, ví dụ
-// |0.60 - 0.50| = 0.09999999999999998 bị hiểu nhầm là < 10 cm.
-function levelChangeMm(currentDistance, refDistance) {
-    return Math.round(Math.abs(currentDistance - refDistance) * 1000);
+// Chênh lệch theo mm (làm tròn) để tránh sai số dấu phẩy động (vd. 0.09999999 m < 0.10 m)
+function riseDiffMm(a, b) {
+    return Math.round((a - b) * 1000);
 }
 
-function isFlowRecalcAllowed(prev, currentDistance) {
-    if (!prev || !Number.isFinite(prev.refDistance)) return true; // chưa có mốc (lần tính đầu) -> cho tính
-    if (!Number.isFinite(currentDistance)) return false;          // chưa biết mực nước hiện tại -> giữ kết quả cũ
-    return levelChangeMm(currentDistance, prev.refDistance) >= Math.round(FLOW_RECALC_MIN_CHANGE_M * 1000);
+function sortedValidHistory(history) {
+    return [...history]
+        .filter((p) => p.t instanceof Date && !isNaN(p.t.getTime()) && Number.isFinite(p.rise))
+        .sort((a, b) => a.t.getTime() - b.t.getTime());
 }
 
-// Tìm điểm đo ĐẦU TIÊN trong history có thời điểm SAU afterTime và có
-// rise nằm trong khoảng [targetRise - tolerance, targetRise + tolerance].
-function findMatchingRiseAfter(history, targetRise, afterTime, tolerance) {
-    const sorted = [...history].sort((a, b) => a.t.getTime() - b.t.getTime());
-    for (let i = 0; i < sorted.length; i += 1) {
-        const p = sorted[i];
-        if (p.t.getTime() <= afterTime.getTime()) continue; // phải xảy ra SAU trạm nguồn
-        // So theo mm (làm tròn) để lệch ĐÚNG 3 cm vẫn được tính là khớp (tránh sai số
-        // dấu phẩy động, ví dụ |0.33 - 0.30| = 0.030000000000000027 > 0.03).
-        if (Math.round(Math.abs(p.rise - targetRise) * 1000) <= Math.round(tolerance * 1000)) return p.t;
-    }
-    return null;
+// Đỉnh lũ của từng đợt (points đã sắp xếp theo thời gian).
+function detectFloodPeaks(points) {
+    const peaks = [];
+    if (points.length < 3) return peaks;
+    const minMm = Math.round(PEAK_MIN_PROMINENCE_M * 1000);
+    let seekingPeak = false; // false: đang theo dõi đáy, chờ h dâng đủ; true: đang theo dõi đỉnh
+    let low = points[0];
+    let high = points[0];
+    points.forEach((p) => {
+        if (!seekingPeak) {
+            if (p.rise < low.rise) low = p;
+            if (riseDiffMm(p.rise, low.rise) >= minMm) {
+                seekingPeak = true;
+                high = p;
+            }
+        } else {
+            if (p.rise > high.rise) high = p; // bằng nhau: giữ thời điểm đạt đỉnh sớm nhất
+            if (riseDiffMm(high.rise, p.rise) >= minMm) {
+                peaks.push({ t: high.t, rise: high.rise, distance: high.distance });
+                seekingPeak = false;
+                low = p;
+            }
+        }
+    });
+    return peaks;
+}
+
+// Ghép mỗi đỉnh trạm nguồn với đỉnh đầu tiên của trạm sau xảy ra sau nó.
+// status: "ok" | "pending" (chưa có đỉnh trạm sau, còn trong 6 giờ) | "expired" (quá 6 giờ)
+function matchFloodPeakEvents(fromPeaks, toPeaks) {
+    let j = 0;
+    return fromPeaks.map((src) => {
+        const srcMs = src.t.getTime();
+        while (j < toPeaks.length && toPeaks[j].t.getTime() <= srcMs) j += 1; // đỉnh trạm sau phải xảy ra SAU đỉnh nguồn
+        if (j < toPeaks.length) {
+            const dst = toPeaks[j];
+            const travelMs = dst.t.getTime() - srcMs;
+            if (travelMs > FLOW_MAX_TRAVEL_MS) return { peak: src, status: "expired" }; // đỉnh trạm sau gần nhất đã quá 6 giờ
+            j += 1;
+            return {
+                peak: src,
+                status: "ok",
+                match: { fromTime: srcMs, toTime: dst.t.getTime(), travelMs, fromDistance: src.distance, toDistance: dst.distance },
+            };
+        }
+        return { peak: src, status: Date.now() - srcMs > FLOW_MAX_TRAVEL_MS ? "expired" : "pending" };
+    });
+}
+
+// Phân tích 1 cặp trạm: mỗi đỉnh trạm nguồn là một "đợt lũ" kèm trạng thái.
+function analyzeFlowPair(pairKey) {
+    const pair = FLOW_PAIRS[pairKey];
+    const fromConnected = isStationConnected(pair.from);
+    const toConnected = isStationConnected(pair.to);
+    const fromPts = fromConnected ? sortedValidHistory(state.stations[pair.from].history) : [];
+    const toPts = toConnected ? sortedValidHistory(state.stations[pair.to].history) : [];
+    const fromPeaks = detectFloodPeaks(fromPts);
+    const events = toConnected
+        ? matchFloodPeakEvents(fromPeaks, detectFloodPeaks(toPts))
+        : fromPeaks.map((peak) => ({ peak, status: "pending" }));
+    return { fromConnected, toConnected, events };
+}
+
+function flowSpeedKmh(travelMs, distanceKm) {
+    const hours = travelMs / 3600000;
+    return hours > 0 && Number.isFinite(distanceKm) ? distanceKm / hours : null;
+}
+
+function formatFlowSpeed(travelMs, distanceKm) {
+    const v = flowSpeedKmh(travelMs, distanceKm);
+    return v != null && Number.isFinite(v) ? `${formatVN(v)} km/h` : "--";
+}
+
+function formatSignedRise(rise) {
+    return Number.isFinite(rise) ? `${rise >= 0 ? "+" : ""}${formatVN(rise)} m` : "--";
+}
+
+function formatDateOnly(date) {
+    const d = String(date.getDate()).padStart(2, "0");
+    const mo = String(date.getMonth() + 1).padStart(2, "0");
+    return `${d}/${mo}/${date.getFullYear()}`;
 }
 
 function formatDurationMinutes(ms) {
@@ -1739,207 +2072,253 @@ function getPairDistanceKm(pairKey) {
     return state.distances["1-2"] + state.distances["2-3"];
 }
 
-// ------------------------------------------------------------
-// TÍNH "ĐIỂM KHỚP HIỆN TẠI" CHO 1 CẶP TRẠM (logic tính GIỮ NGUYÊN như cũ):
-//   - Trạm nguồn: lấy điểm đo MỚI NHẤT -> fromTime (t_A), targetRise (h*)
-//   - Trạm đích: điểm đầu tiên SAU t_A có |rise - h*| <= RISE_MATCH_TOLERANCE_M -> toTime (t_B)
-// ------------------------------------------------------------
-function computeCurrentFlowMatch(pairKey) {
-    const pair = FLOW_PAIRS[pairKey];
-    const fromState = state.stations[pair.from];
-    const toState = state.stations[pair.to];
-    const fromConnected = isStationConnected(pair.from);
-    const toConnected = isStationConnected(pair.to);
-
-    const fromSorted = fromConnected ? [...fromState.history].sort((a, b) => a.t.getTime() - b.t.getTime()) : [];
-    const fromLatest = fromSorted.length ? fromSorted[fromSorted.length - 1] : null;
-    const fromTime = fromLatest ? fromLatest.t : null;
-    const targetRise = fromLatest ? fromLatest.rise : null;
-    const fromDistance = fromLatest ? fromLatest.distance : null; // mực nước (khoảng cách đo) hiện tại của trạm nguồn
-
-    const toTime =
-        toConnected && targetRise != null
-            ? findMatchingRiseAfter(toState.history, targetRise, fromTime, RISE_MATCH_TOLERANCE_M)
-            : null;
-
-    return { fromConnected, toConnected, fromTime, toTime, targetRise, fromDistance };
+// h hiển thị = d_ref HIỆN TẠI của trạm - khoảng cách d đã lưu (không lưu h để
+// không sai khi d_ref được chỉnh lại sau này).
+function riseNow(stationId, distance) {
+    return Number.isFinite(distance) ? computeRise(distance, state.stations[stationId].initialLevel) : NaN;
 }
 
 // ------------------------------------------------------------
-// GHI NHỚ KẾT QUẢ TỐC ĐỘ TRUYỀN LŨ (SỬA LỖI "kết quả bị mất mỗi khi trạm
-// nguồn gửi điểm đo mới"):
-// Trước đây kết quả chỉ được TÍNH LẠI rồi vẽ ra mỗi lần render, không được
-// lưu ở đâu cả. Vì t_A luôn là điểm MỚI NHẤT của trạm nguồn, ngay khi trạm
-// nguồn gửi thêm 1 điểm (kể cả giá trị không đổi), điểm khớp cũ ở trạm đích
-// nằm TRƯỚC t_A mới nên bị loại -> kết quả biến mất, quay về "Đang chờ".
-// Giờ: mỗi khi tìm được một cặp (t_A, t_B) hợp lệ KHÁC với kết quả đang
-// lưu, ghi nó vào state.flowResults[pairKey] + Firebase. Kết quả này được
-// HIỂN THỊ LIÊN TỤC cho tới khi có kết quả mới thay thế.
-// Hàm được gọi từ renderHomeIfActive() - tức ở MỌI lần dữ liệu thay đổi,
-// bất kể đang xem trang nào.
+// LƯU KẾT QUẢ: tự chạy sau mỗi lần dữ liệu thay đổi (renderHomeIfActive).
+// Chỉ chạy khi đã đọc xong FlowSpeedPeakLog. Mỗi đợt lũ chỉ có 1 kết quả; nếu
+// dữ liệu thay đổi (vd. vừa nạp thêm lịch sử) làm đỉnh trạm sau thay đổi, kết
+// quả được cập nhật - trừ khi người dùng đã xóa kết quả đó.
 // ------------------------------------------------------------
-function updateFlowResults() {
+
+function updateFlowSpeedLog() {
+    if (!state.flowLogLoaded) return;
     Object.keys(FLOW_PAIRS).forEach((pairKey) => {
-        const m = computeCurrentFlowMatch(pairKey);
-        if (!m.fromTime || !m.toTime) return; // chưa có kết quả mới -> GIỮ NGUYÊN kết quả cũ
-        const fromMs = m.fromTime.getTime();
-        const toMs = m.toTime.getTime();
-        if (toMs <= fromMs) return;
-
-        const prev = state.flowResults[pairKey];
-        if (prev && prev.fromTime === fromMs && prev.toTime === toMs) return; // đúng kết quả đang lưu -> không ghi lại
-
-        // Điều kiện 10 cm: chưa đủ -> KHÔNG tính kết quả mới, giữ nguyên kết quả cũ
-        if (!isFlowRecalcAllowed(prev, m.fromDistance)) return;
-
-        const result = {
-            fromTime: fromMs,
-            toTime: toMs,
-            targetRise: Number(m.targetRise.toFixed(3)),
-            // Mốc so sánh cho lần tính tiếp theo = mực nước trạm nguồn tại lần tính này
-            refDistance: Number(m.fromDistance.toFixed(3)),
-            computedAt: Date.now(),
-        };
-        state.flowResults[pairKey] = result;
-        set(ref(database, `WebSettings/FlowSpeedResults/${pairKey}`), result)
-            .then(() => console.log(`[Tốc độ truyền lũ ${pairKey}] Đã lưu kết quả mới:`, result))
-            .catch((error) => console.error(`Lỗi khi lưu kết quả tốc độ truyền lũ (${pairKey}):`, error));
+        analyzeFlowPair(pairKey).events.forEach((ev) => {
+            if (ev.status !== "ok") return;
+            const key = String(ev.match.fromTime);
+            const existing = state.flowLog[pairKey][key];
+            if (existing && (existing.deleted || existing.toTime === ev.match.toTime)) return;
+            const pendingKey = `${pairKey}/${key}/${ev.match.toTime}`;
+            if (state.flowLogPending[pendingKey]) return;
+            saveFlowSpeedResult(pairKey, key, ev.match, pendingKey);
+        });
     });
 }
 
-function parseStoredFlowResult(raw) {
-    if (!raw) return null;
-    const fromTime = Number(raw.fromTime);
-    const toTime = Number(raw.toTime);
-    const targetRise = Number(raw.targetRise);
-    if (!Number.isFinite(fromTime) || !Number.isFinite(toTime) || !Number.isFinite(targetRise) || toTime <= fromTime) {
-        return null;
-    }
-    const refDistance = Number(raw.refDistance);
-    return {
-        fromTime,
-        toTime,
-        targetRise,
-        // Kết quả lưu từ bản cũ chưa có refDistance -> null: lần khớp kế tiếp được
-        // tính bình thường, từ đó trở đi mới áp dụng điều kiện 10 cm.
-        refDistance: Number.isFinite(refDistance) ? refDistance : null,
-        computedAt: Number(raw.computedAt) || null,
+function saveFlowSpeedResult(pairKey, key, match, pendingKey) {
+    const candidate = {
+        fromTime: match.fromTime,
+        toTime: match.toTime,
+        travelMs: match.travelMs,
+        fromDistance: Number(match.fromDistance.toFixed(3)),
+        toDistance: Number(match.toDistance.toFixed(3)),
+        distanceKm: Number(getPairDistanceKm(pairKey).toFixed(3)), // khoảng cách lúc ghi nhận (tham khảo)
+        recordedAt: Date.now(),
+        deleted: false,
     };
+    state.flowLogPending[pendingKey] = true;
+    runTransaction(ref(database, `WebSettings/FlowSpeedPeakLog/${pairKey}/${key}`), (stored) => {
+        if (stored && (stored.deleted || Number(stored.toTime) === candidate.toTime)) return undefined; // đã xóa / không đổi -> huỷ
+        return candidate;
+    })
+        .then((result) => {
+            if (result.committed) console.log(`[Tốc độ truyền lũ ${pairKey}] Lưu kết quả đợt lũ ${key}:`, candidate);
+        })
+        .catch((error) => console.error(`Lỗi khi lưu kết quả tốc độ truyền lũ (${pairKey}):`, error))
+        .finally(() => {
+            delete state.flowLogPending[pendingKey];
+        });
+}
+
+function parseFlowLog(raw) {
+    const out = {};
+    Object.entries(raw || {}).forEach(([key, r]) => {
+        if (!r) return;
+        const fromTime = Number(r.fromTime);
+        const toTime = Number(r.toTime);
+        const travelMs = Number(r.travelMs);
+        if (![fromTime, toTime, travelMs].every(Number.isFinite) || travelMs <= 0 || toTime <= fromTime) return;
+        out[key] = {
+            key,
+            fromTime,
+            toTime,
+            travelMs,
+            fromDistance: Number(r.fromDistance),
+            toDistance: Number(r.toDistance),
+            recordedAt: Number(r.recordedAt) || null,
+            deleted: r.deleted === true,
+        };
+    });
+    return out;
+}
+
+function activeFlowResults(pairKey) {
+    return Object.values(state.flowLog[pairKey]).filter((r) => !r.deleted);
+}
+
+function fastestFlowResult(pairKey) {
+    return activeFlowResults(pairKey).reduce((best, r) => (!best || r.travelMs < best.travelMs ? r : best), null);
+}
+
+// Nút "Xóa kết quả này": ẩn kết quả nhanh nhất, ô chuyển sang kết quả nhanh nhất còn lại.
+function deleteFastestFlowResult(pairKey) {
+    const r = fastestFlowResult(pairKey);
+    if (!r) return;
+    const pair = FLOW_PAIRS[pairKey];
+    const ok = window.confirm(
+        `Xóa kết quả ${formatFlowSpeed(r.travelMs, getPairDistanceKm(pairKey))} ` +
+            `(${STATION_META[pair.from].name} → ${STATION_META[pair.to].name}, ${formatClockDateTime(new Date(r.fromTime))})?\n` +
+            "Kết quả đã xóa sẽ không được hệ thống tự tính lại."
+    );
+    if (!ok) return;
+    r.deleted = true; // cập nhật ngay trên giao diện, Firebase sẽ đồng bộ lại qua onValue
+    renderFlowSpeedPanel();
+    update(ref(database, `WebSettings/FlowSpeedPeakLog/${pairKey}/${r.key}`), { deleted: true, deletedAt: Date.now() })
+        .then(() => console.log(`[Tốc độ truyền lũ ${pairKey}] Đã xóa kết quả đợt lũ ${r.key}.`))
+        .catch((error) => console.error(`Lỗi khi xóa kết quả tốc độ truyền lũ (${pairKey}):`, error));
+}
+
+// Nút "Tính tốc độ truyền lũ": tính cho cặp trạm đang chọn tại thời điểm bấm.
+function computeFlowSpeedNow(pairKey) {
+    const a = analyzeFlowPair(pairKey);
+    const okEvents = a.events.filter((ev) => ev.status === "ok");
+    state.flowManualResults[pairKey] = {
+        computedAt: Date.now(),
+        fromConnected: a.fromConnected,
+        toConnected: a.toConnected,
+        lastEvent: a.events.length ? a.events[a.events.length - 1] : null,
+        lastOk: okEvents.length ? okEvents[okEvents.length - 1] : null,
+    };
+    updateFlowSpeedLog();
+}
+
+function renderFlowRoute(pair, fromTime, fromDistance, toTime, toDistance) {
+    const fromMeta = STATION_META[pair.from];
+    const toMeta = STATION_META[pair.to];
+    return `
+        <div class="flow-result-route">
+            <div class="flow-result-station">
+                <span>
+                    Đỉnh lũ ${fromMeta.name}: <strong>${formatSignedRise(riseNow(pair.from, fromDistance))}</strong>
+                    <span class="flow-result-station-time">${formatClockDateTime(new Date(fromTime))}</span>
+                </span>
+            </div>
+            <span class="flow-result-arrow" aria-hidden="true">→</span>
+            <div class="flow-result-station">
+                <span>
+                    Đỉnh lũ ${toMeta.name}: <strong>${formatSignedRise(riseNow(pair.to, toDistance))}</strong>
+                    <span class="flow-result-station-time">${formatClockDateTime(new Date(toTime))}</span>
+                </span>
+            </div>
+        </div>`;
+}
+
+function flowEventNote(ev, pair) {
+    const fromMeta = STATION_META[pair.from];
+    const toMeta = STATION_META[pair.to];
+    const peakText = `Đỉnh lũ ${fromMeta.name} lúc ${formatClockDateTime(ev.peak.t)} (h = ${formatSignedRise(
+        riseNow(pair.from, ev.peak.distance)
+    )})`;
+    const maxH = FLOW_MAX_TRAVEL_MS / 3600000;
+    const minCm = (PEAK_MIN_PROMINENCE_M * 100).toFixed(0);
+    switch (ev.status) {
+        case "pending":
+            return `${peakText}: đang chờ đỉnh lũ tại ${toMeta.name} (đỉnh được chốt khi h hạ ít nhất ${minCm} cm sau giá trị cao nhất).`;
+        case "expired":
+            return `${peakText}: ${toMeta.name} không có đỉnh lũ nào trong vòng ${maxH} giờ sau đó, đợt này không có kết quả.`;
+        default:
+            return "";
+    }
 }
 
 function renderFlowSpeedPanel() {
     const pairKey = state.activeFlowPair;
     const pair = FLOW_PAIRS[pairKey];
     const distanceKm = getPairDistanceKm(pairKey);
-
     const fromMeta = STATION_META[pair.from];
-    const toMeta = STATION_META[pair.to];
-
     const resultEl = document.getElementById("flowResult");
 
-    // Phần 1: trạng thái THEO DÕI HIỆN TẠI (như cũ - có thể đang "Đang chờ")
-    const { fromConnected, toConnected, fromTime, toTime, targetRise, fromDistance } = computeCurrentFlowMatch(pairKey);
-
-    const fromTimeText = fromTime ? formatClockDateTime(fromTime) : "Chưa có dữ liệu";
-    const toTimeText = toTime ? formatClockDateTime(toTime) : "Chưa đạt mức tương ứng";
-
-    let noteHtml = "";
-    if (!fromConnected || !toConnected) {
-        noteHtml = `<p class="flow-result-note">Cần cả hai trạm (${fromMeta.name}, ${toMeta.name}) có dữ liệu thật để ước tính tốc độ truyền lũ. Trạm chưa kết nối sẽ không có dữ liệu để phân tích.</p>`;
-    } else if (!fromTime) {
-        noteHtml = `<p class="flow-result-note">${fromMeta.name} chưa có dữ liệu mực nước nào - chưa có gì để theo dõi tốc độ truyền lũ.</p>`;
-    } else if (!toTime) {
-        noteHtml = `<p class="flow-result-note">${fromMeta.name} đang ở mức nước dâng <strong>${targetRise >= 0 ? "+" : ""}${targetRise.toFixed(
-            2
-        )} m</strong> so với mực nước tham chiếu riêng (ghi nhận lúc ${fromTimeText}), đang chờ ${toMeta.name} đạt mức tương ứng (sai số cho phép ±${(
-            RISE_MATCH_TOLERANCE_M * 100
-        ).toFixed(0)} cm) so với mốc tham chiếu riêng của ${toMeta.name} để xác định thời gian truyền lũ.</p>`;
+    // --- Ô 1 (luôn hiển thị): tốc độ truyền lũ NHANH NHẤT trong các kết quả chưa xóa ---
+    const fastest = fastestFlowResult(pairKey);
+    const savedCount = activeFlowResults(pairKey).length;
+    let recordHtml;
+    if (fastest) {
+        recordHtml = `
+            <div class="flow-record-card">
+                <div class="flow-record-head">
+                    <span class="flow-record-title">🏆 Tốc độ truyền lũ nhanh nhất</span>
+                    <span class="flow-record-date">Ghi nhận ngày ${formatDateOnly(new Date(fastest.toTime))}</span>
+                </div>
+                <p class="flow-record-value">${formatFlowSpeed(fastest.travelMs, distanceKm)}</p>
+                <div class="flow-result-metrics flow-result-metrics--2">
+                    <div class="flow-result-metric">
+                        <span class="flow-result-metric-label">🕒 Thời gian truyền</span>
+                        <p class="flow-result-metric-value">${formatDurationMinutes(fastest.travelMs)}</p>
+                    </div>
+                    <div class="flow-result-metric">
+                        <span class="flow-result-metric-label">📏 Khoảng cách</span>
+                        <p class="flow-result-metric-value">${formatVN(distanceKm, 1)} km</p>
+                    </div>
+                </div>
+                ${renderFlowRoute(pair, fastest.fromTime, fastest.fromDistance, fastest.toTime, fastest.toDistance)}
+                <div class="flow-record-actions">
+                    <span class="flow-record-count">Đang lưu ${savedCount} kết quả cho cặp trạm này</span>
+                    <button type="button" class="btn btn-outline flow-delete-btn" data-action="delete-fastest">🗑 Xóa kết quả này</button>
+                </div>
+            </div>`;
+    } else {
+        recordHtml = `
+            <div class="flow-record-card is-empty">
+                <div class="flow-record-head">
+                    <span class="flow-record-title">🏆 Tốc độ truyền lũ nhanh nhất</span>
+                </div>
+                <p class="flow-result-note">Chưa có dữ liệu</p>
+            </div>`;
     }
 
-    // Phần 2: KẾT QUẢ GẦN NHẤT ĐÃ LƯU - luôn hiển thị nếu đã từng có, kể cả
-    // khi phần theo dõi hiện tại đang "Đang chờ". Tốc độ tính lại theo
-    // khoảng cách HIỆN TẠI (nếu người dùng vừa sửa khoảng cách).
-    let metricsHtml = "";
-    const saved = state.flowResults[pairKey];
-    if (saved) {
-        const timeDiffMs = saved.toTime - saved.fromTime;
-        const timeDiffHours = timeDiffMs / 3600000;
-        const speedKmh = timeDiffHours > 0 ? distanceKm / timeDiffHours : null;
-        const savedRiseText = `${saved.targetRise >= 0 ? "+" : ""}${saved.targetRise.toFixed(2)} m`;
-
-        // Trạng thái điều kiện 10 cm (chỉ để người xem biết vì sao tốc độ chưa đổi)
-        let recalcNoteHtml = "";
-        if (Number.isFinite(saved.refDistance) && Number.isFinite(fromDistance)) {
-            const changeMm = levelChangeMm(fromDistance, saved.refDistance);
-            const enough = changeMm >= Math.round(FLOW_RECALC_MIN_CHANGE_M * 1000);
-            recalcNoteHtml = `<p class="flow-result-note">Mực nước ${fromMeta.name} đã thay đổi <strong>${(changeMm / 10).toFixed(
-                1
-            )} cm</strong> so với mốc ${saved.refDistance.toFixed(2)} m của lần tính gần nhất - ${
-                enough
-                    ? `đủ ${(FLOW_RECALC_MIN_CHANGE_M * 100).toFixed(0)} cm, tốc độ sẽ được tính lại khi ${toMeta.name} đạt mức tương ứng.`
-                    : `chưa đủ ${(FLOW_RECALC_MIN_CHANGE_M * 100).toFixed(0)} cm nên giữ nguyên tốc độ đã tính.`
-            }</p>`;
+    // --- Ô 2 (chỉ khi người dùng đã bấm nút): đợt lũ gần nhất tại thời điểm bấm ---
+    let manualHtml = "";
+    const manual = state.flowManualResults[pairKey];
+    if (manual) {
+        let body;
+        if (!manual.fromConnected || !manual.toConnected) {
+            body = `<p class="flow-result-note">Cần cả hai trạm (${fromMeta.name}, ${STATION_META[pair.to].name}) có dữ liệu thật để tính tốc độ truyền lũ.</p>`;
+        } else if (!manual.lastEvent) {
+            body = `<p class="flow-result-note">${fromMeta.name} chưa có đỉnh lũ nào được chốt trong dữ liệu đang có (h phải hạ ít nhất ${(
+                PEAK_MIN_PROMINENCE_M * 100
+            ).toFixed(0)} cm sau giá trị cao nhất).</p>`;
+        } else {
+            body = "";
+            const m = manual.lastOk ? manual.lastOk.match : null;
+            if (m) {
+                const logged = state.flowLog[pairKey][String(m.fromTime)];
+                const isFastest = fastest && fastest.fromTime === m.fromTime;
+                body += `
+                    <div class="flow-result-metrics">
+                        <div class="flow-result-metric">
+                            <span class="flow-result-metric-label">🕒 Thời gian truyền</span>
+                            <p class="flow-result-metric-value">${formatDurationMinutes(m.travelMs)}</p>
+                        </div>
+                        <div class="flow-result-metric">
+                            <span class="flow-result-metric-label">🚀 Tốc độ</span>
+                            <p class="flow-result-metric-value">${formatFlowSpeed(m.travelMs, distanceKm)}</p>
+                        </div>
+                        <div class="flow-result-metric">
+                            <span class="flow-result-metric-label">📏 Khoảng cách</span>
+                            <p class="flow-result-metric-value">${formatVN(distanceKm, 1)} km</p>
+                        </div>
+                    </div>
+                    ${renderFlowRoute(pair, m.fromTime, m.fromDistance, m.toTime, m.toDistance)}
+                    ${isFastest ? `<span class="flow-result-badge is-done">🏆 Đây cũng là tốc độ nhanh nhất đã ghi nhận</span>` : ""}
+                    ${logged && logged.deleted ? `<span class="flow-result-badge">🗑 Kết quả này đã bị xóa khỏi danh sách</span>` : ""}`;
+            }
+            if (manual.lastEvent.status !== "ok") {
+                body += `<p class="flow-result-note">${flowEventNote(manual.lastEvent, pair)}</p>`;
+            }
         }
-
-        metricsHtml = `
-            <div class="flow-result-metrics">
-                <div class="flow-result-metric">
-                    <span class="flow-result-metric-label">🕒 Thời gian truyền</span>
-                    <p class="flow-result-metric-value">${formatDurationMinutes(timeDiffMs)}</p>
-                </div>
-                <div class="flow-result-metric">
-                    <span class="flow-result-metric-label">🚀 Tốc độ ước tính</span>
-                    <p class="flow-result-metric-value">${speedKmh != null && Number.isFinite(speedKmh) ? `${speedKmh.toFixed(2)} km/h` : "--"}</p>
-                </div>
-                <div class="flow-result-metric">
-                    <span class="flow-result-metric-label">📏 Khoảng cách</span>
-                    <p class="flow-result-metric-value">${distanceKm.toFixed(1)} km</p>
-                </div>
-            </div>
-            <p class="flow-result-note">
-                Kết quả gần nhất: ${fromMeta.name} ở mức dâng <strong>${savedRiseText}</strong> lúc ${formatClockDateTime(new Date(saved.fromTime))}
-                → ${toMeta.name} đạt mức tương ứng lúc ${formatClockDateTime(new Date(saved.toTime))}.
-                Kết quả được giữ nguyên cho đến khi có kết quả mới.
-            </p>
-            ${recalcNoteHtml}
-        `;
-    } else if (fromConnected && toConnected && fromTime) {
-        metricsHtml = `<p class="flow-result-note">Chưa có kết quả tốc độ truyền lũ nào được ghi nhận cho cặp trạm này.</p>`;
+        manualHtml = `
+            <div class="flow-manual">
+                <p class="flow-manual-title">Kết quả tính lúc ${formatClockDateTime(new Date(manual.computedAt))} (đợt lũ gần nhất)</p>
+                ${body}
+            </div>`;
     }
 
-    const targetRiseText = targetRise != null ? `${targetRise >= 0 ? "+" : ""}${targetRise.toFixed(2)} m` : "--";
-    const fromBadge = fromTime
-        ? `<span class="flow-result-badge is-done">✔ Mức hiện tại ${targetRiseText}</span>`
-        : `<span class="flow-result-badge">⏳ Chưa có dữ liệu</span>`;
-    const toBadge = toTime
-        ? `<span class="flow-result-badge is-done">✔ Đạt mức tương ứng ${targetRiseText}</span>`
-        : `<span class="flow-result-badge">⏳ Đang chờ</span>`;
-
-    resultEl.innerHTML = `
-        <div class="flow-result-route">
-            <div class="flow-result-station">
-                <span>
-                    <span class="status-dot is-${fromConnected ? "online" : "unknown"}" aria-hidden="true"></span>
-                    ${fromMeta.name}
-                    <span class="flow-result-station-time">${fromTimeText}</span>
-                </span>
-            </div>
-            <span class="flow-result-arrow" aria-hidden="true">→</span>
-            <div class="flow-result-station">
-                <span>
-                    <span class="status-dot is-${toConnected ? "online" : "unknown"}" aria-hidden="true"></span>
-                    ${toMeta.name}
-                    <span class="flow-result-station-time">${toTimeText}</span>
-                </span>
-            </div>
-        </div>
-        <div class="flow-result-route" style="justify-content: center; gap: 24px;">
-            ${fromBadge}
-            ${toBadge}
-        </div>
-        ${noteHtml}
-        ${metricsHtml}
-    `;
+    resultEl.innerHTML = recordHtml + manualHtml;
 }
 
 function formatClockDateTime(date) {
@@ -1961,10 +2340,20 @@ const distanceInput12 = document.getElementById("distanceInput-1-2");
 const distanceInput23 = document.getElementById("distanceInput-2-3");
 const saveDistancesBtn = document.getElementById("saveDistancesBtn");
 const flowPairTabs = document.querySelectorAll(".flow-pair-tab");
+const computeFlowSpeedBtn = document.getElementById("computeFlowSpeedBtn");
 
-// GHI CHÚ: đã bỏ hẳn ô nhập "Mức nước dâng để phân tích" (riseThresholdInput)
-// và listener của nó - không còn ngưỡng cố định do người dùng chọn nữa,
-// xem renderFlowSpeedPanel()/findMatchingRiseAfter() ở trên.
+// (MỚI) Nút chủ động tính tốc độ truyền lũ cho cặp trạm đang chọn, theo đợt
+// lũ gần nhất trong dữ liệu đang có (xem computeFlowSpeedNow).
+computeFlowSpeedBtn.addEventListener("click", () => {
+    computeFlowSpeedNow(state.activeFlowPair);
+    renderFlowSpeedPanel();
+});
+
+// (MỚI) Nút "Xóa kết quả này" nằm trong ô tốc độ nhanh nhất (được vẽ lại bằng
+// JS nên gắn sự kiện qua phần tử cha #flowResult).
+document.getElementById("flowResult").addEventListener("click", (event) => {
+    if (event.target.closest('[data-action="delete-fastest"]')) deleteFastestFlowResult(state.activeFlowPair);
+});
 
 // Đồng bộ 2 ô input khoảng cách với state.distances - dùng chung cho MỌI
 // nơi state.distances thay đổi (mở form, tải trang xong, hoặc nhận dữ
@@ -1975,18 +2364,18 @@ const flowPairTabs = document.querySelectorAll(".flow-pair-tab");
 // ĐÚNG giá trị mới sau F5, chỉ riêng 2 ô input này không tự cập nhật):
 // TRƯỚC ĐÂY, distanceInput12/distanceInput23 CHỈ được gán giá trị bên
 // trong listener "click" của editDistancesBtn (tức là CHỈ khi người dùng
-// bấm mở form). Trong HTML, 2 ô input này có sẵn value="5.0"/"7.0" hard-
+// bấm mở form). Trong HTML, 2 ô input này có sẵn value="5,0"/"7,0" hard-
 // code. Nếu form đang ở trạng thái "đang mở" ngay sau khi tải trang
 // (hidden=false do trình duyệt/Live Server giữ lại DOM state, hoặc do
 // người dùng để mở từ trước khi F5), 2 ô input vẫn hiển thị nguyên giá
-// trị HTML gốc 5.0/7.0 - KHÔNG liên quan gì đến việc lưu có thành công
+// trị HTML gốc 5,0/7,0 - KHÔNG liên quan gì đến việc lưu có thành công
 // hay không, chỉ là chưa có gì gọi hàm gán lại value cho chúng lúc trang
 // vừa tải xong. Sửa: gọi hàm này ngay sau khi state.distances được xác
 // định (thành công) trong onValue(distancesRef)/get(distancesRef), để 2
 // ô input luôn khớp với dữ liệu thật, bất kể form đang mở hay đóng.
 function syncDistanceInputs() {
-    distanceInput12.value = state.distances["1-2"].toFixed(1);
-    distanceInput23.value = state.distances["2-3"].toFixed(1);
+    distanceInput12.value = formatVN(state.distances["1-2"], 1);
+    distanceInput23.value = formatVN(state.distances["2-3"], 1);
 }
 
 editDistancesBtn.addEventListener("click", () => {
@@ -1998,8 +2387,8 @@ editDistancesBtn.addEventListener("click", () => {
 });
 
 saveDistancesBtn.addEventListener("click", () => {
-    const d12 = parseFloat(distanceInput12.value);
-    const d23 = parseFloat(distanceInput23.value);
+    const d12 = parseVNNumber(distanceInput12.value);
+    const d23 = parseVNNumber(distanceInput23.value);
     if (!Number.isFinite(d12) || d12 <= 0 || !Number.isFinite(d23) || d23 <= 0) {
         alert("Vui lòng nhập khoảng cách hợp lệ (lớn hơn 0) cho cả hai cặp trạm.");
         return;
@@ -2007,6 +2396,7 @@ saveDistancesBtn.addEventListener("click", () => {
     set(distancesRef, { "1-2": d12, "2-3": d23 })
         .then(() => {
             state.distances = { "1-2": d12, "2-3": d23 };
+            syncDistanceInputs();
             flashSaved(saveDistancesBtn);
             renderFlowSpeedPanel();
         })
@@ -2043,7 +2433,7 @@ function syncHardwareWarningLevel(stationId, floodRef, initialLevel, level3) {
     if (!Number.isFinite(distanceThreshold) || distanceThreshold < MIN_HARDWARE_THRESHOLD) {
         console.warn(
             `[${stationId}] "Mực nước tham chiếu" (${initialLevel} m) trừ "Cảnh báo mức 3" (${level3} m) = ` +
-                `${Number(distanceThreshold).toFixed(2)} m, không hợp lệ để làm ngưỡng cảm biến cho ESP32 (phải > 0). ` +
+                `${formatVN(distanceThreshold)} m, không hợp lệ để làm ngưỡng cảm biến cho ESP32 (phải > 0). ` +
                 `Đã ghim tạm về ${MIN_HARDWARE_THRESHOLD} m. Hãy đặt lại "Mực nước tham chiếu" cho khớp với chiều cao lắp ` +
                 `cảm biến thực tế.`
         );
@@ -2207,16 +2597,54 @@ onValue(distancesRef, (snapshot) => {
     renderHomeIfActive();
 });
 
-// Đồng bộ "kết quả tốc độ truyền lũ gần nhất" từ Firebase - để kết quả
-// vẫn còn sau khi F5 / mở trên máy khác.
-onValue(flowResultsRef, (snapshot) => {
+// Đồng bộ danh sách kết quả tốc độ truyền lũ từ Firebase - để kết quả (và
+// trạng thái đã xóa) vẫn còn sau khi F5 / mở trên máy khác. Sau lần đọc đầu
+// tiên mới cho phép ghi kết quả mới (state.flowLogLoaded).
+onValue(flowLogRef, (snapshot) => {
     const data = snapshot.val() || {};
     Object.keys(FLOW_PAIRS).forEach((pairKey) => {
-        const stored = parseStoredFlowResult(data[pairKey]);
-        if (stored) state.flowResults[pairKey] = stored;
+        state.flowLog[pairKey] = parseFlowLog(data[pairKey]);
     });
+    state.flowLogLoaded = true;
+    updateFlowSpeedLog();
     if (state.currentViewId === "home") renderFlowSpeedPanel();
 });
+
+// (MỚI) Nhận các bản ghi Measurement được THÊM SAU lúc mở trang - bao gồm cả
+// các điểm ESP32 GỬI BÙ sau khi mất mạng. Trước đây Web chỉ đọc Measurement
+// 1 lần (get) lúc tải trang và chỉ nhận realtime qua FloodSystem (1 giá trị
+// mới nhất, bị ghi đè) nên các điểm gửi bù không hiện ra cho tới khi F5.
+// Chỉ lắng nghe các khóa SAU khóa cuối cùng đã đọc bằng get() -> không đọc
+// lại toàn bộ lịch sử, không gửi trùng sang Google Sheets.
+function listenNewMeasurements(stationId, measurementRef, lastKey) {
+    const q = lastKey
+        ? query(measurementRef, orderByKey(), startAfter(lastKey))
+        : query(measurementRef, orderByKey());
+    onChildAdded(q, (child) => {
+        const rec = child.val() || {};
+        // (SỬA) "N/A" không còn bị bỏ: suy ra từ ServerTs - AgeSec (xem measurementTimeFromRecord)
+        const t = measurementTimeFromRecord(rec.Timestamp, rec.ServerTs, rec.AgeSec);
+        const distance = Number(rec.WaterLevel);
+        if (!t || !isPlausibleMeasurementTime(t)) return; // không có thời gian hợp lệ ("N/A"...)
+        if (!Number.isFinite(distance) || distance < 0) return; // ngoài tầm đo (-1)
+
+        const s = state.stations[stationId];
+        // Điểm mới nhất thường đã vào lịch sử qua onValue(flood) -> bỏ qua để không vẽ/sao lưu 2 lần
+        if (s.history.some((p) => p.t.getTime() === t.getTime())) return;
+
+        const newPoint = { t, distance, rise: computeRise(distance, s.initialLevel) };
+        s.history.push(newPoint);
+        s.history.sort((a, b) => a.t.getTime() - b.t.getTime());
+        if (s.history.length > CLIENT_HISTORY_LIMIT) s.history.shift();
+        sendToGoogleSheetsBackup(stationId, newPoint);
+
+        if (state.currentViewId === stationId) {
+            renderChartForStation(stationId);
+            renderPredictionForStation(stationId);
+        }
+        renderHomeIfActive();
+    });
+}
 
 STATION_IDS.forEach((stationId) => {
     // QUAN TRỌNG (đã sửa): TRƯỚC ĐÂY có điều kiện "if (!isStationConnected)
@@ -2312,7 +2740,17 @@ STATION_IDS.forEach((stationId) => {
 
         s.distance = distance;
         s.outOfRange = outOfRange;
-        s.lastUpdateRaw = data.LastUpdate || null;
+        // (SỬA) ESP32 chưa có giờ thực (LastUpdate = "N/A"): vẫn hiển thị được
+        // "Cập nhật lần cuối" = UpdatedAt (giờ máy chủ) - AgeSec. Mốc suy ra này
+        // CHỈ dùng để hiển thị; điểm lịch sử tương ứng do Measurement đưa vào
+        // (listenNewMeasurements), tránh vẽ trùng 2 điểm lệch nhau vài giây.
+        const deviceTime = parseVNDateTimeToDate(data.LastUpdate);
+        const derivedTime = deviceTime ? null : measurementTimeFromRecord(null, data.UpdatedAt, data.AgeSec);
+        s.lastUpdateRaw = deviceTime
+            ? data.LastUpdate
+            : derivedTime
+                ? formatCsvTimestamp(derivedTime)
+                : data.LastUpdate || null;
 
         if (!outOfRange) {
             // QUAN TRỌNG (đã sửa lỗi "F5 tự thêm mốc thời gian mới trên
@@ -2342,7 +2780,7 @@ STATION_IDS.forEach((stationId) => {
             // mili-giây) - vì get(measurement) bên dưới có thể đã nạp sẵn
             // đúng bản ghi này rồi, hoặc chính onValue() này đã từng thêm nó
             // ở lần chạy trước trong cùng phiên.
-            const measuredAt = parseVNDateTimeToDate(s.lastUpdateRaw);
+            const measuredAt = deviceTime; // chỉ giờ do ESP32 gửi, không dùng mốc suy ra (xem trên)
             if (measuredAt && !isPlausibleMeasurementTime(measuredAt)) {
                 console.warn(
                     `[${stationId}] Bỏ qua điểm đo có mốc thời gian ở tương lai so với đồng hồ hiện tại ` +
@@ -2466,13 +2904,17 @@ STATION_IDS.forEach((stationId) => {
     get(measurement)
         .then((snapshot) => {
             const data = snapshot.val();
+            // (MỚI) Sau khi đọc xong lịch sử, bắt đầu nhận realtime các bản ghi thêm sau đó
+            const lastKey = data ? Object.keys(data).sort().pop() : null;
+            listenNewMeasurements(stationId, measurement, lastKey);
             if (!data) return;
             const s = state.stations[stationId];
             const rawPoints = Object.keys(data)
                 .sort()
                 .map((key) => {
                     const rec = data[key] || {};
-                    const parsedT = parseVNDateTimeToDate(rec.Timestamp);
+                    // (SỬA) Bản ghi "N/A" gửi bù sau khi có mạng vẫn được gắn giờ
+                    const parsedT = measurementTimeFromRecord(rec.Timestamp, rec.ServerTs, rec.AgeSec);
                     const distance = Number(rec.WaterLevel);
                     return { parsedT, distance };
                 })
@@ -2507,7 +2949,12 @@ STATION_IDS.forEach((stationId) => {
             const newPoints = points.filter((p) => !existingTimes.has(p.t.getTime()));
             s.history.unshift(...newPoints);
             s.history.sort((a, b) => a.t.getTime() - b.t.getTime());
-            if (state.currentViewId === stationId) renderChartForStation(stationId);
+            if (state.currentViewId === stationId) {
+                // (MỚI) Trạng thái ngoài tầm đo phụ thuộc xu hướng các lần đo
+                // trước -> cần vẽ lại sau khi lịch sử được nạp.
+                if (s.outOfRange) renderStation(stationId);
+                renderChartForStation(stationId);
+            }
             renderHomeIfActive();
 
             // "Bù dữ liệu" sang Google Sheets: dùng LẠI đúng dữ liệu vừa
