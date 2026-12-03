@@ -104,7 +104,7 @@ select {
    2. KHUNG TỔNG (#dashboardApp)
    ------------------------------------------------------------ */
 .dashboard {
-    max-width: 1360px;
+    max-width: 1600px; /* (MỚI) rộng hơn để chữ lớn không bị chật */
     margin: 0 auto;
     background: var(--color-bg-card-alt);
     border-radius: var(--radius-container);
@@ -141,7 +141,7 @@ select {
 
 .header-org-info h2 {
     margin: 0;
-    font-size: 24px;
+    font-size: 28px;
     font-weight: 800;
     color: var(--color-heading);
     letter-spacing: 0.5px;
@@ -149,7 +149,7 @@ select {
 
 .header-org-info p {
     margin: 4px 0 0;
-    font-size: 12.5px;
+    font-size: 15.5px;
     font-weight: 600;
     color: var(--color-text-muted);
     letter-spacing: 0.6px;
@@ -182,7 +182,7 @@ select {
     border: 2px solid var(--color-primary);
     background: var(--color-bg-card-alt);
     color: var(--color-primary);
-    font-size: 14px;
+    font-size: 17px;
     font-weight: 700;
     cursor: pointer;
     transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
@@ -204,7 +204,7 @@ select {
 }
 
 .nav-item-icon {
-    font-size: 14px;
+    font-size: 17px;
 }
 
 /* A.2 Trạng thái hệ thống chung + thời gian cập nhật */
@@ -221,7 +221,7 @@ select {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    font-size: 14px;
+    font-size: 17px;
     font-weight: 700;
     color: #1c2b36;
 }
@@ -268,7 +268,7 @@ select {
 }
 
 .icon-wifi {
-    font-size: 16px;
+    font-size: 19px;
     color: var(--color-primary);
 }
 
@@ -276,7 +276,7 @@ select {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 13px;
+    font-size: 16px;
     color: var(--color-text-muted);
 }
 
@@ -302,7 +302,7 @@ select {
 
 .page-title h1 {
     margin: 0;
-    font-size: 24px;
+    font-size: 28px;
     font-weight: 800;
     color: var(--color-heading);
     letter-spacing: 0.4px;
@@ -322,7 +322,7 @@ select {
     gap: var(--space-5);
     margin-bottom: var(--space-5);
     padding: 10px 16px;
-    font-size: 13px;
+    font-size: 16px;
     color: var(--color-text-muted);
 }
 
@@ -365,7 +365,7 @@ select {
 
 .metric-card-title {
     margin: 0;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 800;
     color: var(--color-heading);
     text-transform: uppercase;
@@ -396,14 +396,14 @@ select {
 }
 
 .water-level-value {
-    font-size: 42px;
+    font-size: 48px;
     font-weight: 800;
     color: var(--color-heading);
     line-height: 1;
 }
 
 .water-level-unit {
-    font-size: 18px;
+    font-size: 22px;
     font-weight: 700;
     color: var(--color-heading);
 }
@@ -413,7 +413,7 @@ select {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 700;
     margin-top: 2px;
 }
@@ -434,6 +434,31 @@ select {
 .metric-delta.is-danger { color: var(--color-danger); }
 .metric-delta.is-critical { color: var(--color-critical); }
 
+/* (MỚI) Nút "Làm lại dự đoán" + dòng ghi chú */
+.prediction-reset {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.prediction-reset-btn {
+    font-size: 15px;
+    padding: 7px 14px;
+}
+
+.prediction-reset-status {
+    margin: 0;
+    font-size: 14.5px;
+    line-height: 1.4;
+    color: var(--color-text-muted);
+}
+
+.prediction-reset-status[hidden] {
+    display: none;
+}
+
 /* --- Thẻ 2: Mức nước ban đầu --- */
 .metric-input-row {
     display: flex;
@@ -450,7 +475,7 @@ select {
     border-radius: var(--radius-control);
     border: 1.5px solid var(--border-light);
     background: var(--color-bg-card-alt);
-    font-size: 16px;
+    font-size: 19px;
     font-weight: 700;
     text-align: center;
     color: var(--color-heading);
@@ -463,7 +488,7 @@ select {
 }
 
 .metric-unit {
-    font-size: 14px;
+    font-size: 17px;
     font-weight: 700;
     color: var(--color-text-muted);
 }
@@ -488,7 +513,7 @@ select {
     color: #ffffff;
     padding: 9px 18px;
     border-radius: var(--radius-control);
-    font-size: 13px;
+    font-size: 16px;
 }
 
 .btn-set:hover {
@@ -497,7 +522,7 @@ select {
 
 .metric-note {
     margin: var(--space-2) 0 0;
-    font-size: 12px;
+    font-size: 15px;
     color: var(--color-text-faint);
     line-height: 1.4;
 }
@@ -526,7 +551,7 @@ select {
 }
 
 .status-text {
-    font-size: 26px;
+    font-size: 27px;
     font-weight: 800;
 }
 
@@ -540,7 +565,7 @@ select {
 
 .status-description {
     margin: var(--space-2) 0 0;
-    font-size: 13px;
+    font-size: 16px;
     color: var(--color-text-muted);
     line-height: 1.4;
 }
@@ -557,7 +582,7 @@ select {
     gap: var(--space-2);
     flex-wrap: wrap;
     margin-top: 4px;
-    font-size: 13px;
+    font-size: 16px;
     color: var(--color-text-muted);
 }
 
@@ -567,7 +592,7 @@ select {
     border: 1.5px solid var(--border-light);
     background: var(--color-bg-card-alt);
     color: var(--color-heading);
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 600;
 }
 
@@ -581,7 +606,7 @@ select {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    font-size: 16px;
+    font-size: 19px;
     font-weight: 800;
     margin-top: 8px;
 }
@@ -592,7 +617,7 @@ select {
 
 .prediction-detail {
     margin: 2px 0;
-    font-size: 12.5px;
+    font-size: 15.5px;
     color: var(--color-text-muted);
 }
 
@@ -629,7 +654,7 @@ select {
 
 .chart-panel-title {
     margin: 0;
-    font-size: 15px;
+    font-size: 19px;
     font-weight: 800;
     color: var(--color-heading);
     text-transform: uppercase;
@@ -674,7 +699,7 @@ select {
     border: 1.5px solid var(--color-primary);
     background: var(--color-bg-card-alt);
     color: var(--color-primary);
-    font-size: 12.5px;
+    font-size: 15.5px;
     font-weight: 700;
     cursor: pointer;
     transition: background-color 0.2s ease, color 0.2s ease;
@@ -693,7 +718,7 @@ select {
     position: relative;
     flex: 1 1 100%;
     width: 100%;
-    height: 320px;
+    height: 380px; /* (MỚI) tăng từ 320px */
     margin-top: var(--space-2);
 }
 
@@ -704,6 +729,22 @@ select {
 
 .chart-canvas-wrapper canvas:active {
     cursor: grabbing;
+}
+
+/* Chế độ "Chọn vùng": kéo chuột vẽ khung chọn để phóng to -> con trỏ chữ thập */
+.chart-canvas-wrapper.is-select-zoom canvas,
+.chart-canvas-wrapper.is-select-zoom canvas:active {
+    cursor: crosshair;
+}
+
+/* Nút bật/tắt chế độ chọn vùng: đang bật thì tô nền như tab đang chọn */
+.chart-zoom-mode-btn[aria-pressed="true"] {
+    background: var(--color-primary);
+    color: #ffffff;
+}
+
+.chart-zoom-mode-btn[aria-pressed="true"]:hover {
+    background: var(--color-primary-dark);
 }
 
 #waterChart {
@@ -724,7 +765,7 @@ select {
     margin: 0;
     padding: 0 24px;
     color: var(--color-text-faint);
-    font-size: 13px;
+    font-size: 16px;
     background: var(--color-bg-card);
 }
 
@@ -739,7 +780,7 @@ select {
 /* --- F. Cài đặt ngưỡng cảnh báo (3 mức) --- */
 .alert-settings-title {
     margin: 0 0 var(--space-4);
-    font-size: 15px;
+    font-size: 19px;
     font-weight: 800;
     color: var(--color-heading);
     text-transform: uppercase;
@@ -779,20 +820,21 @@ select {
 }
 
 .alert-level-icon {
-    font-size: 18px;
+    font-size: 22px;
     flex: 0 0 auto;
 }
 
 .alert-level-label {
     flex: 1 1 110px;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 700;
     color: var(--color-heading);
     white-space: nowrap;
 }
 
 .alert-level-input {
-    width: 72px;
+    width: 84px;
+    font-size: 17px;
     padding: 6px 8px;
     border-radius: 8px;
     border: 1.5px solid var(--border-light);
@@ -808,13 +850,13 @@ select {
 }
 
 .alert-level-unit {
-    font-size: 12px;
+    font-size: 15px;
     color: var(--color-text-muted);
 }
 
 .alert-level-row .btn-set {
     padding: 6px 14px;
-    font-size: 12px;
+    font-size: 15px;
     border-radius: 8px;
 }
 
@@ -853,7 +895,7 @@ select {
 
 .page-subtitle {
     margin: 6px 0 0;
-    font-size: 13.5px;
+    font-size: 17px;
     font-weight: 600;
     color: var(--color-text-muted);
 }
@@ -880,14 +922,14 @@ select {
 }
 
 .overview-card-icon {
-    font-size: 30px;
+    font-size: 34px;
     line-height: 1;
     flex: 0 0 auto;
 }
 
 .overview-card-title {
     margin: 0;
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 800;
     color: var(--color-heading);
     text-transform: uppercase;
@@ -896,7 +938,7 @@ select {
 
 .overview-card-value {
     margin: 4px 0 0;
-    font-size: 30px;
+    font-size: 34px;
     font-weight: 800;
     color: var(--color-heading);
     line-height: 1;
@@ -904,7 +946,7 @@ select {
 
 .overview-card-note {
     margin: 4px 0 0;
-    font-size: 12px;
+    font-size: 15px;
     color: var(--color-text-muted);
 }
 
@@ -937,7 +979,7 @@ select {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    font-size: 13.5px;
+    font-size: 17px;
     font-weight: 700;
     color: var(--color-text);
 }
@@ -953,14 +995,14 @@ select {
     flex: 1 1 320px;
     width: auto;
     text-align: left;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 500;
     color: var(--color-text);
 }
 
 .backup-counter {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 15.5px;
     font-weight: 700;
     color: var(--color-text-muted);
 }
@@ -976,7 +1018,7 @@ select {
 
 .panel-title {
     margin: 0 0 var(--space-4);
-    font-size: 15px;
+    font-size: 19px;
     font-weight: 800;
     color: var(--color-heading);
     text-transform: uppercase;
@@ -1008,7 +1050,7 @@ select {
     align-items: center;
     gap: var(--space-3);
     flex-wrap: wrap;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 700;
     color: var(--color-heading);
 }
@@ -1029,7 +1071,7 @@ select {
     border: 1.5px solid var(--color-primary);
     padding: 8px 14px;
     border-radius: var(--radius-control);
-    font-size: 12.5px;
+    font-size: 15.5px;
 }
 
 .btn-outline:hover {
@@ -1053,7 +1095,7 @@ select {
     justify-content: space-between;
     gap: var(--space-3);
     flex-wrap: wrap;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 700;
     color: var(--color-text);
 }
@@ -1075,7 +1117,7 @@ select {
     border: 1.5px solid var(--color-purple);
     background: var(--color-bg-card-alt);
     color: var(--color-purple);
-    font-size: 12.5px;
+    font-size: 15.5px;
     font-weight: 700;
     cursor: pointer;
     transition: background-color 0.2s ease, color 0.2s ease;
@@ -1111,7 +1153,7 @@ select {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 700;
     color: var(--color-heading);
 }
@@ -1123,14 +1165,14 @@ select {
 
 .flow-result-station-time {
     display: block;
-    font-size: 11.5px;
+    font-size: 14.5px;
     font-weight: 600;
     color: var(--color-text-faint);
     margin-top: 2px;
 }
 
 .flow-result-arrow {
-    font-size: 20px;
+    font-size: 24px;
     color: var(--color-primary);
     flex: 0 0 auto;
 }
@@ -1153,7 +1195,7 @@ select {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    font-size: 11.5px;
+    font-size: 14.5px;
     font-weight: 700;
     color: var(--color-text-muted);
     text-transform: uppercase;
@@ -1162,14 +1204,14 @@ select {
 
 .flow-result-metric-value {
     margin: 6px 0 0;
-    font-size: 18px;
+    font-size: 22px;
     font-weight: 800;
     color: var(--color-heading);
 }
 
 .flow-result-note {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 15.5px;
     color: var(--color-text-faint);
     line-height: 1.5;
     text-align: center;
@@ -1182,7 +1224,7 @@ select {
     gap: 6px;
     padding: 4px 12px;
     border-radius: var(--radius-pill);
-    font-size: 11.5px;
+    font-size: 14.5px;
     font-weight: 700;
     background: var(--color-warning-bg);
     color: var(--color-warning);
@@ -1211,13 +1253,13 @@ select {
 .station-status-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: 16px;
 }
 
 .station-status-table th {
     text-align: left;
     padding: 10px 12px;
-    font-size: 11.5px;
+    font-size: 14.5px;
     font-weight: 800;
     color: var(--color-text-muted);
     text-transform: uppercase;
@@ -1256,7 +1298,7 @@ select {
     gap: 6px;
     padding: 4px 12px;
     border-radius: var(--radius-pill);
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 700;
 }
 
@@ -1272,7 +1314,7 @@ select {
     border: none;
     padding: 7px 16px;
     border-radius: var(--radius-control);
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 700;
     cursor: pointer;
     transition: background-color 0.2s ease;
@@ -1326,33 +1368,33 @@ select {
 }
 
 .recent-alert-icon {
-    font-size: 16px;
+    font-size: 19px;
     line-height: 1.3;
 }
 
 .recent-alert-time {
-    font-size: 11.5px;
+    font-size: 14.5px;
     font-weight: 700;
     color: var(--color-text-faint);
     display: block;
 }
 
 .recent-alert-text {
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 700;
     color: var(--color-heading);
 }
 
 .recent-alert-desc {
     display: block;
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 500;
     color: var(--color-text-muted);
     margin-top: 2px;
 }
 
 .recent-alert-value {
-    font-size: 14px;
+    font-size: 17px;
     font-weight: 800;
     color: var(--color-heading);
     white-space: nowrap;
@@ -1362,13 +1404,197 @@ select {
     text-align: center;
     padding: 20px;
     color: var(--color-text-faint);
-    font-size: 13px;
+    font-size: 16px;
     list-style: none;
+}
+
+/* ============================================================
+   (MỚI) HIỂN THỊ NGOÀI TẦM ĐO + LẤP KHOẢNG TRỐNG
+   ============================================================ */
+/* Chữ "Ngoài tầm đo"/"Đang tải..." nhỏ hơn số đo để nằm gọn trên 1 dòng */
+.water-level-value.is-text {
+    font-size: 36px;
+    line-height: 1.15;
+}
+
+.water-level-note {
+    margin: 2px 0 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--color-text-muted);
+}
+
+.water-level-note[hidden] {
+    display: none;
+}
+
+/* Dòng "So với mực nước tham chiếu" phải ẩn được khi ngoài tầm đo
+   (display:flex ở .metric-delta đè lên thuộc tính [hidden] do JS gắn) */
+.metric-delta[hidden] {
+    display: none;
+}
+
+/* Biểu đồ trang chủ cao bằng khối "Ước tính tốc độ truyền lũ" bên cạnh,
+   không còn khoảng trống phía dưới biểu đồ */
+.home-panels-row {
+    align-items: stretch;
+}
+
+#homeChartPanel {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+}
+
+#homeChartPanel .chart-panel-header {
+    flex: 0 0 auto;
+}
+
+#homeChartPanel .chart-range-tabs {
+    align-self: flex-start;
+}
+
+#homeChartCanvasWrapper {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 380px;
+}
+
+/* ============================================================
+   (MỚI) TỐC ĐỘ TRUYỀN LŨ: NÚT TÍNH + Ô TỐC ĐỘ NHANH NHẤT
+   (đặt trước phần RESPONSIVE để quy tắc 1 cột trên màn hình nhỏ vẫn áp dụng)
+   ============================================================ */
+.flow-compute-btn {
+    margin-bottom: var(--space-4);
+}
+
+.flow-record-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    background: var(--color-bg-card-alt);
+    border-radius: 12px;
+    border-left: 5px solid var(--color-purple);
+    padding: 16px;
+}
+
+.flow-record-card.is-empty {
+    border-left-color: var(--color-unknown);
+}
+
+.flow-record-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+}
+
+.flow-record-title {
+    font-size: 15.5px;
+    font-weight: 800;
+    color: var(--color-heading);
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.flow-record-date {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--color-purple);
+}
+
+.flow-record-value {
+    margin: 0;
+    font-size: 36px;
+    font-weight: 800;
+    color: var(--color-heading);
+    line-height: 1.1;
+}
+
+.flow-result-metrics--2 {
+    grid-template-columns: repeat(2, 1fr);
+}
+
+/* Ô tên trạm/đỉnh trong khối kết quả nằm trên nền trắng của thẻ -> đổi nền nhạt để tách khối */
+.flow-record-card .flow-result-route,
+.flow-record-card .flow-result-metric {
+    background: var(--color-bg-card);
+}
+
+.flow-record-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+}
+
+.flow-record-count {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--color-text-faint);
+}
+
+.flow-delete-btn {
+    color: var(--color-danger);
+    border-color: var(--color-danger);
+}
+
+.flow-delete-btn:hover {
+    background: var(--color-danger-bg);
+}
+
+.flow-manual {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-top: 1.5px dashed var(--border-light);
+}
+
+.flow-manual-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 800;
+    color: var(--color-text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+}
+
+.flow-manual .flow-result-badge {
+    align-self: flex-start;
 }
 
 /* ============================================================
    RESPONSIVE
    ============================================================ */
+/* (MỚI) Màn hình laptop (khoảng 1280-1500 px): chữ đã lớn hơn nên thu gọn
+   thanh điều hướng và nới khối cài đặt ngưỡng để không bị xuống dòng */
+@media (max-width: 1500px) {
+    .nav-item {
+        padding: 8px 14px;
+        font-size: 15.5px;
+    }
+
+    .header-org-info p {
+        font-size: 13.5px;
+    }
+
+    .last-update {
+        font-size: 14px;
+    }
+
+    .lower-panels {
+        grid-template-columns: 3fr 2fr;
+    }
+
+    .status-text {
+        font-size: 24px;
+    }
+}
+
 @media (max-width: 1100px) {
     .metric-cards {
         grid-template-columns: repeat(2, 1fr);
@@ -1416,7 +1642,7 @@ select {
     }
 
     .water-level-value {
-        font-size: 34px;
+        font-size: 38px;
     }
 
     .alert-level-row {
@@ -1425,5 +1651,11 @@ select {
 
     .overview-cards {
         grid-template-columns: 1fr;
+    }
+
+    /* (MỚI) chữ đã lớn hơn: thu gọn nút chọn khoảng thời gian cho vừa màn hình điện thoại */
+    .range-tab {
+        padding: 6px 12px;
+        font-size: 14px;
     }
 }
