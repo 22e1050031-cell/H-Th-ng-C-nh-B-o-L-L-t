@@ -205,10 +205,8 @@
                     </h3>
 
                     <div class="flow-speed-controls" id="flowSpeedControls">
-                        <!-- Đã bỏ ô nhập "Mức nước dâng để phân tích" (riseThresholdInput):
-                             không còn ngưỡng cố định do người dùng chọn - hệ thống tự lấy
-                             mức dâng cao nhất trạm nguồn vừa đạt để so sánh, xem script.js
-                             (findSourcePeakRise / renderFlowSpeedPanel). -->
+                        <!-- Tốc độ truyền lũ tính theo thời điểm đỉnh lũ của hai trạm (tương tự [10]),
+                             xem script.js (detectFloodPeaks / matchFloodPeakEvents / renderFlowSpeedPanel). -->
                         <div class="flow-speed-control-item">
                             <span class="flow-speed-control-label">Khoảng cách giữa các trạm (km):</span>
                             <button type="button" id="editDistancesBtn" class="btn btn-set btn-outline">
@@ -221,11 +219,11 @@
                     <div class="distance-editor" id="distanceEditor" hidden>
                         <div class="distance-editor-row">
                             <label for="distanceInput-1-2">Trạm 1 → Trạm 2 (km):</label>
-                            <input type="number" id="distanceInput-1-2" class="metric-input" step="0.1" min="0.1" value="5.0">
+                            <input type="text" inputmode="decimal" id="distanceInput-1-2" class="metric-input" value="5,0" aria-label="Khoảng cách Trạm 1 đến Trạm 2">
                         </div>
                         <div class="distance-editor-row">
                             <label for="distanceInput-2-3">Trạm 2 → Trạm 3 (km):</label>
-                            <input type="number" id="distanceInput-2-3" class="metric-input" step="0.1" min="0.1" value="7.0">
+                            <input type="text" inputmode="decimal" id="distanceInput-2-3" class="metric-input" value="7,0" aria-label="Khoảng cách Trạm 2 đến Trạm 3">
                         </div>
                         <button type="button" id="saveDistancesBtn" class="btn btn-set">
                             <span class="icon" aria-hidden="true">💾</span> Lưu khoảng cách
@@ -237,6 +235,13 @@
                         <button type="button" class="flow-pair-tab" data-pair="2-3" aria-pressed="false">Trạm 2 → Trạm 3</button>
                         <button type="button" class="flow-pair-tab" data-pair="1-3" aria-pressed="false">Trạm 1 → Trạm 3</button>
                     </div>
+
+                    <!-- (MỚI) Nút chủ động tính tốc độ theo đợt lũ gần nhất.
+                         Không bấm nút: chỉ hiển thị tốc độ truyền lũ nhanh nhất đã ghi nhận
+                         (kèm nút xóa kết quả đó, do JS vẽ trong #flowResult). -->
+                    <button type="button" id="computeFlowSpeedBtn" class="btn btn-set flow-compute-btn">
+                        <span class="icon" aria-hidden="true">🧮</span> Tính tốc độ truyền lũ
+                    </button>
 
                     <div class="flow-result" id="flowResult">
                         <!-- JS render nội dung kết quả ước tính vào đây -->
@@ -252,6 +257,13 @@
                             <span class="icon" aria-hidden="true">📈</span>
                             Biểu đồ xu hướng mức nước dâng các trạm
                         </h3>
+                            <!-- Bật/tắt chế độ kéo chuột chọn vùng để phóng to. Tắt: kéo chuột để di chuyển (như cũ).
+                                 Con lăn chuột luôn phóng to/thu nhỏ ở cả hai chế độ. -->
+                            <button type="button" class="btn btn-outline chart-zoom-mode-btn" id="homeChartZoomModeBtn"
+                                    aria-pressed="false"
+                                    title="Bật: kéo chuột để chọn vùng cần phóng to (giữ Shift + kéo để di chuyển). Tắt: kéo chuột để di chuyển. Con lăn chuột luôn dùng để phóng to/thu nhỏ.">
+                                🔍 Chọn vùng
+                            </button>
                             <button type="button" class="btn btn-outline" id="homeChartZoomResetBtn" title="Hiển thị toàn bộ biểu đồ">
                                 ↺ Toàn bộ
                             </button>
@@ -293,7 +305,7 @@
                         <thead>
                             <tr>
                                 <th>Trạm</th>
-                                <th>Mực nước hiện tại</th>
+                                <th>Khoảng cách đến mực nước</th>
                                 <th>Mức dâng so với tham chiếu</th>
                                 <th>Trạng thái</th>
                                 <th>Kết nối</th>
@@ -356,11 +368,11 @@
 
                 <div class="metric-cards">
 
-                    <!-- D. MỰC NƯỚC HIỆN TẠI -->
+                    <!-- D. KHOẢNG CÁCH ĐẾN MỰC NƯỚC -->
                     <article class="metric-card metric-card--current-level">
                         <h3 class="metric-card-title">
                             <span class="icon" aria-hidden="true">💧</span>
-                            MỰC NƯỚC HIỆN TẠI (<span class="station-label" data-field="stationLabel">Trạm</span>)
+                            KHOẢNG CÁCH ĐẾN MỰC NƯỚC (<span class="station-label" data-field="stationLabel">Trạm</span>)
                         </h3>
 
                         <div class="water-level">
@@ -368,9 +380,21 @@
                             <span class="water-level-unit" data-field="waterLevelUnit">m</span>
                         </div>
 
+                        <!-- (MỚI) Ghi chú khi ngoài tầm đo: vùng mù / trên 6 m -->
+                        <p class="water-level-note" data-field="waterLevelNote" hidden></p>
+
                         <div class="metric-delta" data-field="waterLevelDelta">
                             <span class="metric-delta-icon" data-field="waterLevelDeltaIcon" aria-hidden="true">→</span>
                             <span class="metric-delta-text">So với mực nước tham chiếu: <span data-field="waterLevelDeltaValue">--</span></span>
+                        </div>
+
+                        <!-- (MỚI) Làm lại dự đoán: bỏ các điểm đo hiện có khỏi phần dự đoán xu hướng,
+                             dự đoán tính lại từ lần đo kế tiếp. Biểu đồ và Firebase không thay đổi. -->
+                        <div class="prediction-reset">
+                            <button type="button" class="btn btn-outline prediction-reset-btn" data-field="predictionResetBtn">
+                                <span class="icon" aria-hidden="true">🔄</span> Làm lại dự đoán
+                            </button>
+                            <p class="prediction-reset-status" data-field="predictionResetStatus" aria-live="polite" hidden></p>
                         </div>
                     </article>
 
@@ -382,13 +406,11 @@
                         </h3>
 
                         <div class="metric-input-row">
-                            <input type="number"
+                            <input type="text"
+                                   inputmode="decimal"
                                    class="metric-input"
                                    data-field="initialLevelInput"
-                                   value="0.50"
-                                   step="0.01"
-                                   min="0"
-                                   inputmode="decimal"
+                                   value="0,50"
                                    aria-label="Mực nước tham chiếu">
                             <span class="metric-unit">m</span>
                             <button type="button" data-field="initialLevelSetBtn" class="btn btn-set">
@@ -453,6 +475,11 @@
                                 <span class="icon" aria-hidden="true">📈</span>
                                 Biểu đồ mức nước dâng (<span class="station-label" data-field="stationLabel">Trạm</span>)
                             </h3>
+                            <button type="button" class="btn btn-outline chart-zoom-mode-btn" data-field="zoomModeBtn"
+                                    aria-pressed="false"
+                                    title="Bật: kéo chuột để chọn vùng cần phóng to (giữ Shift + kéo để di chuyển). Tắt: kéo chuột để di chuyển. Con lăn chuột luôn dùng để phóng to/thu nhỏ.">
+                                🔍 Chọn vùng
+                            </button>
                             <button type="button" class="btn btn-outline" data-field="zoomResetBtn" title="Hiển thị toàn bộ biểu đồ">
                                 ↺ Toàn bộ
                             </button>
@@ -488,8 +515,8 @@
                         <div class="alert-level-row" data-field="alertLevelRow1" data-level="1">
                             <span class="alert-level-icon icon" aria-hidden="true">⚠️</span>
                             <span class="alert-level-label">Cảnh báo mức 1</span>
-                            <input type="number" class="alert-level-input" data-field="alertLevel1Input"
-                                   value="0.50" step="0.01" min="0" aria-label="Ngưỡng cảnh báo mức 1">
+                            <input type="text" inputmode="decimal" class="alert-level-input" data-field="alertLevel1Input"
+                                   value="0,50" aria-label="Ngưỡng cảnh báo mức 1">
                             <span class="alert-level-unit">m</span>
                             <button type="button" class="btn btn-set" data-field="alertLevel1SetBtn">SET</button>
                         </div>
@@ -497,8 +524,8 @@
                         <div class="alert-level-row" data-field="alertLevelRow2" data-level="2">
                             <span class="alert-level-icon icon" aria-hidden="true">🚨</span>
                             <span class="alert-level-label">Cảnh báo mức 2</span>
-                            <input type="number" class="alert-level-input" data-field="alertLevel2Input"
-                                   value="0.80" step="0.01" min="0" aria-label="Ngưỡng cảnh báo mức 2">
+                            <input type="text" inputmode="decimal" class="alert-level-input" data-field="alertLevel2Input"
+                                   value="0,80" aria-label="Ngưỡng cảnh báo mức 2">
                             <span class="alert-level-unit">m</span>
                             <button type="button" class="btn btn-set" data-field="alertLevel2SetBtn">SET</button>
                         </div>
@@ -506,8 +533,8 @@
                         <div class="alert-level-row" data-field="alertLevelRow3" data-level="3">
                             <span class="alert-level-icon icon" aria-hidden="true">🆘</span>
                             <span class="alert-level-label">Cảnh báo mức 3</span>
-                            <input type="number" class="alert-level-input" data-field="alertLevel3Input"
-                                   value="1.00" step="0.01" min="0" aria-label="Ngưỡng cảnh báo mức 3">
+                            <input type="text" inputmode="decimal" class="alert-level-input" data-field="alertLevel3Input"
+                                   value="1,00" aria-label="Ngưỡng cảnh báo mức 3">
                             <span class="alert-level-unit">m</span>
                             <button type="button" class="btn btn-set" data-field="alertLevel3SetBtn">SET</button>
                         </div>
