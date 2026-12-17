@@ -385,7 +385,7 @@ const STATION_IDS = ["station-1", "station-2", "station-3"];
 const STATION_META = {
     "station-1": { name: "Trạm 1", deviceId: "ESP32-STATION-01", color: "#2196f3" },
     "station-2": { name: "Trạm 2", deviceId: "ESP32-STATION-02", color: "#00a651" },
-    "station-3": { name: "Trạm 3", deviceId: "--", color: "#d9534f" },
+    "station-3": { name: "Trạm 3", deviceId: "ESP32-STATION-03", color: "#d9534f" },
 };
 
 // Cặp trạm liền kề dùng để ước tính tốc độ truyền lũ (khoảng cách chỉnh
