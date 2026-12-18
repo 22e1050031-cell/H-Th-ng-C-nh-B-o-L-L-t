@@ -1,16 +1,8 @@
 /* ============================================================
-   HỆ THỐNG GIÁM SÁT VÀ CẢNH BÁO LŨ - Giai đoạn 2: CSS
-   Toàn bộ selector bên dưới bám theo id/class đã có sẵn trong
-   index-new.html (Giai đoạn 1), KHÔNG cần sửa lại HTML.
+   HỆ THỐNG GIÁM SÁT VÀ CẢNH BÁO LŨ - STYLESHEET
    ============================================================ */
 
-/* ------------------------------------------------------------
-   0. BIẾN DÙNG CHUNG (design tokens)
-   Giữ lại tông màu của bản cũ (nền xanh da trời, tiêu đề xanh
-   dương đậm, card nền trắng-xám nhạt, xanh lá/vàng/đỏ cho trạng
-   thái) để đồng bộ phong cách, đồng thời thêm tím cho khối dự
-   đoán và cam cho mức cảnh báo 2 theo đúng ảnh mẫu.
-   ------------------------------------------------------------ */
+/* Biến dùng chung (màu sắc, bo góc, đổ bóng, khoảng cách) */
 :root {
     --color-bg-page: #9bd8f0;
     --color-bg-card: #f5fafc;
@@ -35,10 +27,7 @@
     --color-purple: #7c4dd9;
     --color-alert-2: #e8590c;
 
-    /* Giai đoạn 3: mức "SOS / Nguy cấp" (rise >= Cảnh báo mức 3) cần
-       tách biệt rõ với "Nguy hiểm" thường để người xem nhận ra ngay
-       đây là mức nghiêm trọng nhất, đúng mức đang điều khiển SMS/gọi
-       điện thật trên ESP32. */
+    /* Mức "SOS / Nguy cấp" (cảnh báo mức 3 - kích hoạt SMS/gọi điện trên ESP32) */
     --color-critical: #8e1a1a;
     --color-critical-bg: rgba(142, 26, 26, 0.16);
 
@@ -60,9 +49,7 @@
     --space-6: 32px;
 }
 
-/* ------------------------------------------------------------
-   1. RESET / NỀN TRANG
-   ------------------------------------------------------------ */
+/* Reset và nền trang */
 *,
 *::before,
 *::after {
@@ -100,11 +87,9 @@ select {
     border: 0;
 }
 
-/* ------------------------------------------------------------
-   2. KHUNG TỔNG (#dashboardApp)
-   ------------------------------------------------------------ */
+/* Khung tổng (#dashboardApp) */
 .dashboard {
-    max-width: 1600px; /* (MỚI) rộng hơn để chữ lớn không bị chật */
+    max-width: 1600px;
     margin: 0 auto;
     background: var(--color-bg-card-alt);
     border-radius: var(--radius-container);
@@ -112,9 +97,7 @@ select {
     padding: 28px 32px 36px;
 }
 
-/* ============================================================
-   A. HEADER / THANH ĐẦU TRANG
-   ============================================================ */
+/* Header / Thanh đầu trang */
 .app-header {
     display: flex;
     align-items: flex-start;
@@ -124,7 +107,7 @@ select {
     padding-bottom: var(--space-4);
 }
 
-/* A.1 Thương hiệu */
+/* Thương hiệu */
 .header-brand {
     display: flex;
     align-items: center;
@@ -155,9 +138,7 @@ select {
     letter-spacing: 0.6px;
 }
 
-/* B. Thanh điều hướng chính: Trang chủ + các trạm đo (đặt trong
-   header theo đúng vị trí của khu chọn trạm ở ảnh mẫu, chỉ thêm
-   mục "Trang chủ" ở đầu danh sách). */
+/* Thanh điều hướng chính (Trang chủ và các trạm đo) */
 .main-nav {
     display: flex;
     align-items: center;
@@ -207,7 +188,7 @@ select {
     font-size: 17px;
 }
 
-/* A.2 Trạng thái hệ thống chung + thời gian cập nhật */
+/* Trạng thái hệ thống chung và thời gian cập nhật */
 .header-status {
     display: flex;
     flex-direction: column;
@@ -285,6 +266,61 @@ select {
     color: var(--color-text);
 }
 
+/* Thanh đăng nhập / chế độ chỉ xem trên header */
+.header-auth {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.auth-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: var(--radius-pill);
+    font-size: 13.5px;
+    font-weight: 700;
+    background: var(--color-unknown-bg);
+    color: var(--color-text-muted);
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.auth-badge.is-admin {
+    background: var(--color-success-bg);
+    color: var(--color-success);
+}
+
+.auth-badge.is-denied {
+    background: var(--color-warning-bg);
+    color: #9c6500;
+}
+
+.auth-btn {
+    padding: 6px 12px;
+    font-size: 13.5px;
+}
+
+.flow-distance-readonly {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--color-heading);
+}
+
+/* Đảm bảo thuộc tính [hidden] luôn ẩn các phần tử có display: flex / inline-flex */
+.btn[hidden],
+.distance-editor[hidden],
+.alarm-control-group[hidden],
+.flow-distance-readonly[hidden] {
+    display: none;
+}
+
 .header-divider {
     border: none;
     height: 2px;
@@ -292,9 +328,7 @@ select {
     margin: 8px 0 28px;
 }
 
-/* ============================================================
-   TIÊU ĐỀ TRANG
-   ============================================================ */
+/* Tiêu đề trang */
 .page-title {
     text-align: center;
     margin-bottom: 28px;
@@ -312,9 +346,7 @@ select {
     margin-right: 6px;
 }
 
-/* ============================================================
-   C. THÔNG TIN TRẠM ĐANG XEM (tóm tắt)
-   ============================================================ */
+/* Thông tin tóm tắt trạm đang xem */
 .station-meta {
     display: flex;
     justify-content: center;
@@ -341,9 +373,7 @@ select {
     color: var(--color-unknown);
 }
 
-/* ============================================================
-   D / F. 4 THẺ CHỈ SỐ (metric-cards)
-   ============================================================ */
+/* 4 thẻ chỉ số chính */
 .metric-cards {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -373,11 +403,8 @@ select {
     line-height: 1.4;
 }
 
-/* Lưu ý: KHÔNG dùng display:flex ở đây - tiêu đề có văn bản xen
-   giữa icon và <span class="station-label">, nếu đặt flex+gap thì
-   trình duyệt sẽ tách thành nhiều "anonymous flex item" và chèn
-   khoảng trắng thừa quanh dấu ngoặc "( Trạm 1 )". Dùng margin trên
-   icon để tạo khoảng cách thay cho gap. */
+/* Không dùng display:flex vì tiêu đề có văn bản xen giữa icon và span,
+   tránh trình duyệt chèn khoảng trắng thừa quanh dấu ngoặc. */
 .metric-card-title .icon {
     margin-right: 4px;
 }
@@ -386,7 +413,7 @@ select {
     text-transform: none;
 }
 
-/* --- Thẻ 1: Mực nước hiện tại --- */
+/* Thẻ 1: Khoảng cách đến mực nước */
 .water-level {
     display: flex;
     align-items: baseline;
@@ -434,7 +461,7 @@ select {
 .metric-delta.is-danger { color: var(--color-danger); }
 .metric-delta.is-critical { color: var(--color-critical); }
 
-/* (MỚI) Nút "Làm lại dự đoán" + dòng ghi chú */
+/* Nút "Làm lại dự đoán" và ghi chú trạng thái */
 .prediction-reset {
     display: flex;
     flex-direction: column;
@@ -459,7 +486,7 @@ select {
     display: none;
 }
 
-/* --- Thẻ 2: Mức nước ban đầu --- */
+/* Thẻ 2: Mực nước tham chiếu */
 .metric-input-row {
     display: flex;
     align-items: center;
@@ -527,7 +554,7 @@ select {
     line-height: 1.4;
 }
 
-/* --- Thẻ 3: Tình trạng hệ thống --- */
+/* Thẻ 3: Tình trạng hệ thống */
 .status-card.is-normal {
     border-color: var(--color-success); }
 .status-card.is-warning {
@@ -570,7 +597,7 @@ select {
     line-height: 1.4;
 }
 
-/* --- Thẻ 4: Dự đoán xu hướng --- */
+/* Thẻ 4: Dự đoán xu hướng */
 .metric-card--prediction .metric-card-title .icon {
     color: var(--color-purple);
 }
@@ -626,9 +653,7 @@ select {
     color: var(--color-heading);
 }
 
-/* ============================================================
-   E / F. HÀNG DƯỚI: BIỂU ĐỒ + CÀI ĐẶT NGƯỠNG CẢNH BÁO
-   ============================================================ */
+/* Hàng dưới: biểu đồ và cài đặt ngưỡng cảnh báo */
 .lower-panels {
     display: grid;
     grid-template-columns: 2fr 1fr;
@@ -644,7 +669,7 @@ select {
     padding: 24px;
 }
 
-/* --- E. Biểu đồ --- */
+/* Biểu đồ */
 .chart-panel {
     display: flex;
     flex-wrap: wrap;
@@ -680,8 +705,7 @@ select {
     white-space: nowrap;
 }
 
-/* Không dùng flex nội bộ ở đây vì tiêu đề có văn bản xen giữa icon
-   và <span class="station-label"> (xem ghi chú ở .metric-card-title). */
+/* Không dùng flex để tránh tách khoảng trắng quanh dấu ngoặc (tương tự .metric-card-title) */
 .chart-panel-title .icon {
     margin-right: 4px;
 }
@@ -718,7 +742,7 @@ select {
     position: relative;
     flex: 1 1 100%;
     width: 100%;
-    height: 380px; /* (MỚI) tăng từ 320px */
+    height: 380px;
     margin-top: var(--space-2);
 }
 
@@ -731,13 +755,13 @@ select {
     cursor: grabbing;
 }
 
-/* Chế độ "Chọn vùng": kéo chuột vẽ khung chọn để phóng to -> con trỏ chữ thập */
+/* Chế độ chọn vùng để phóng to */
 .chart-canvas-wrapper.is-select-zoom canvas,
 .chart-canvas-wrapper.is-select-zoom canvas:active {
     cursor: crosshair;
 }
 
-/* Nút bật/tắt chế độ chọn vùng: đang bật thì tô nền như tab đang chọn */
+/* Nút chọn vùng khi đang bật */
 .chart-zoom-mode-btn[aria-pressed="true"] {
     background: var(--color-primary);
     color: #ffffff;
@@ -769,15 +793,12 @@ select {
     background: var(--color-bg-card);
 }
 
-/* QUAN TRỌNG: phải khai báo riêng rule này, nếu không thuộc tính
-   [hidden] do JS gắn sẽ bị display:flex ở trên ghi đè (rule tác giả
-   luôn thắng rule mặc định của trình duyệt dù cùng độ đặc hiệu),
-   khiến phần tử KHÔNG BAO GIỜ ẩn được dù JS đã set hidden=true. */
+/* Ghi đè display:flex để thuộc tính [hidden] ẩn được thông báo khi không có dữ liệu */
 .chart-empty-note[hidden] {
     display: none;
 }
 
-/* --- F. Cài đặt ngưỡng cảnh báo (3 mức) --- */
+/* Cài đặt ngưỡng cảnh báo (3 mức) */
 .alert-settings-title {
     margin: 0 0 var(--space-4);
     font-size: 19px;
@@ -810,7 +831,7 @@ select {
 #alertLevelRow2 { border-left-color: var(--color-alert-2); }
 #alertLevelRow3 { border-left-color: var(--color-danger); }
 
-/* Khối "Chu kỳ đo" nằm cuối bảng cài đặt, tách khỏi 3 mức cảnh báo phía trên */
+/* Khối cài đặt chu kỳ đo */
 .interval-settings-title {
     margin-top: var(--space-5);
 }
@@ -833,7 +854,7 @@ select {
     cursor: not-allowed;
 }
 
-/* Cảnh báo cấu hình ngưỡng không hợp lệ (R7) */
+/* Cảnh báo cấu hình ngưỡng không hợp lệ */
 .config-warning {
     color: var(--color-danger);
     font-weight: 600;
@@ -881,11 +902,7 @@ select {
     border-radius: 8px;
 }
 
-/* ============================================================
-   TRẠNG THÁI VÔ HIỆU HOÁ (trạm chưa kết nối, ví dụ Trạm 2)
-   JS gắn thuộc tính disabled cho input/select/button tương ứng khi
-   trạm đang xem chưa có dữ liệu thật - CSS chỉ lo phần hiển thị.
-   ============================================================ */
+/* Trạng thái vô hiệu hóa (khi trạm chưa có dữ liệu kết nối) */
 .metric-input:disabled,
 .alert-level-input:disabled,
 .prediction-select:disabled {
@@ -906,10 +923,7 @@ select {
     background: #c9d3da;
 }
 
-/* ============================================================
-   ĐIỀU HƯỚNG NHIỀU TRANG (Trang chủ / từng trạm)
-   Mỗi trang là một .view; JS chỉ gắn [hidden] cho trang không active.
-   ============================================================ */
+/* Điều hướng nhiều trang (ẩn các view không active) */
 .view[hidden] {
     display: none;
 }
@@ -921,9 +935,7 @@ select {
     color: var(--color-text-muted);
 }
 
-/* ============================================================
-   TRANG CHỦ - THẺ TỔNG QUAN TOÀN HỆ THỐNG
-   ============================================================ */
+/* Trang chủ: thẻ tổng quan toàn hệ thống */
 .overview-cards {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -1000,9 +1012,7 @@ select {
     gap: 8px;
 }
 
-/* ============================================================
-   ƯỚC TÍNH TỐC ĐỘ TRUYỀN LŨ GIỮA CÁC TRẠM
-   ============================================================ */
+/* Ước tính tốc độ truyền lũ giữa các trạm */
 .flow-speed-panel {
     background: var(--color-bg-card);
     border-radius: var(--radius-card);
@@ -1207,9 +1217,7 @@ select {
     color: var(--color-success);
 }
 
-/* ============================================================
-   TRANG CHỦ - BẢNG TRẠNG THÁI CÁC TRẠM
-   ============================================================ */
+/* Trang chủ: bảng trạng thái các trạm */
 .station-status-panel {
     background: var(--color-bg-card);
     border-radius: var(--radius-card);
@@ -1296,9 +1304,7 @@ select {
     background: var(--color-primary-dark);
 }
 
-/* ============================================================
-   TRANG CHỦ - DANH SÁCH CẢNH BÁO GẦN ĐÂY
-   ============================================================ */
+/* Trang chủ: danh sách cảnh báo gần đây */
 .recent-alerts-panel {
     background: var(--color-bg-card);
     border-radius: var(--radius-card);
@@ -1380,9 +1386,7 @@ select {
     list-style: none;
 }
 
-/* ============================================================
-   (MỚI) HIỂN THỊ NGOÀI TẦM ĐO + LẤP KHOẢNG TRỐNG
-   ============================================================ */
+/* Hiển thị khi ngoài tầm đo và cân chỉnh chiều cao biểu đồ trang chủ */
 /* Chữ "Ngoài tầm đo"/"Đang tải..." nhỏ hơn số đo để nằm gọn trên 1 dòng */
 .water-level-value.is-text {
     font-size: 36px;
@@ -1400,14 +1404,12 @@ select {
     display: none;
 }
 
-/* Dòng "So với mực nước tham chiếu" phải ẩn được khi ngoài tầm đo
-   (display:flex ở .metric-delta đè lên thuộc tính [hidden] do JS gắn) */
+/* Đảm bảo ẩn được dòng delta khi ngoài tầm đo */
 .metric-delta[hidden] {
     display: none;
 }
 
-/* Biểu đồ trang chủ cao bằng khối "Ước tính tốc độ truyền lũ" bên cạnh,
-   không còn khoảng trống phía dưới biểu đồ */
+/* Kéo cao biểu đồ trang chủ bằng khối ước tính tốc độ truyền lũ bên cạnh */
 .home-panels-row {
     align-items: stretch;
 }
@@ -1432,10 +1434,7 @@ select {
     min-height: 380px;
 }
 
-/* ============================================================
-   (MỚI) TỐC ĐỘ TRUYỀN LŨ: NÚT TÍNH + Ô TỐC ĐỘ NHANH NHẤT
-   (đặt trước phần RESPONSIVE để quy tắc 1 cột trên màn hình nhỏ vẫn áp dụng)
-   ============================================================ */
+/* Tốc độ truyền lũ: nút tính toán và thẻ kỷ lục */
 .flow-compute-btn {
     margin-bottom: var(--space-4);
 }
@@ -1539,11 +1538,7 @@ select {
     align-self: flex-start;
 }
 
-/* ============================================================
-   RESPONSIVE
-   ============================================================ */
-/* (MỚI) Màn hình laptop (khoảng 1280-1500 px): chữ đã lớn hơn nên thu gọn
-   thanh điều hướng và nới khối cài đặt ngưỡng để không bị xuống dòng */
+/* Responsive cho các kích thước màn hình */
 @media (max-width: 1500px) {
     .nav-item {
         padding: 8px 14px;
@@ -1602,6 +1597,10 @@ select {
     .header-status {
         align-items: center;
     }
+
+    .header-auth {
+        justify-content: center;
+    }
 }
 
 @media (max-width: 560px) {
@@ -1625,7 +1624,7 @@ select {
         grid-template-columns: 1fr;
     }
 
-    /* (MỚI) chữ đã lớn hơn: thu gọn nút chọn khoảng thời gian cho vừa màn hình điện thoại */
+    /* Thu gọn nút chọn khoảng thời gian trên màn hình điện thoại */
     .range-tab {
         padding: 6px 12px;
         font-size: 14px;

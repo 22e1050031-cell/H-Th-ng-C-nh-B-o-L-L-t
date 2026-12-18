@@ -1,0 +1,13 @@
+# Không đẩy code phần cứng (Wi-Fi, số điện thoại cảnh báo, API) và Apps Script lên Git
+firmware/
+google-sheets-sync/
+
+# Cấu hình trình soạn thảo cá nhân
+.vscode/
+
+# Biến môi trường và khóa bảo mật (nếu có)
+.env
+.env.*
+*.key
+*.pem
+*service-account*.json
